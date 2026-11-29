@@ -166,3 +166,7 @@ body.fp-F { background: #FAFAF7; }
 
 @media (min-width: 520px) { .fp-wrap { box-shadow: 0 0 0 1px rgba(0,0,0,.04); } }
 @media (prefers-reduced-motion: reduce) { .fp-pc, .fp-E .fp-chip, .fp-wall .mine { transform: none !important; } }
+
+/* A link made during Demo time (practice data) */
+.fp-practice { position: relative; z-index: 30; background: repeating-linear-gradient(-45deg, #F4B400, #F4B400 14px, #F7C531 14px, #F7C531 28px); color: #3A2A00; font-size: 13.5px; padding: 7px 12px; text-align: center; }
+.fp-practice b { background: #3A2A00; color: #FFD54F; border-radius: 5px; padding: 1px 7px; margin-right: 6px; letter-spacing: .05em; }

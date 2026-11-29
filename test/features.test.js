@@ -573,3 +573,73 @@ test('website reviews: the page style in Settings; the customer says yes or no; 
   // feedback answered before this change never goes on the website
   assert.equal((await db.get(`SELECT COUNT(*) AS n FROM website_reviews r JOIN feedback f ON f.id = r.feedback_id WHERE f.comment = 'Lovely'`)).n, 0);
 });
+
+test('demo time: everyone works on the practice copy; the real data is never touched; users and access are locked', async () => {
+  const real = async () => (await db.get(`SELECT (SELECT COUNT(*) FROM sales) AS sales, (SELECT COUNT(*) FROM customers) AS customers, (SELECT COUNT(*) FROM calls) AS calls,
+    (SELECT COUNT(*) FROM stock_movements) AS moves, (SELECT on_hand FROM books WHERE id = ${maam.id}) AS stock, (SELECT COUNT(*) FROM feedback) AS feedback`));
+  // a customer's own feedback link made before the demo
+  ok(await T.post('/api/sales', { customer_name: 'Real Parent', customer_phone: '9600000077', address: 'Real address', state: 'Kerala', location: 'Kollam', pin: '691001', items: [{ book_id: maam.id, qty: 1 }] }));
+  const realCust = (await T.get('/api/customers?q=9600000077')).data.rows[0];
+  const realToken = ok(await T.post('/api/feedback/links', { customer_ids: [realCust.id] }), 200).links[realCust.id];
+  const before = await real();
+  assert.equal((await T.get('/api/me')).data.demo, null);
+  assert.equal((await T.post('/api/demo/start')).status, 403);
+  assert.equal((await M.get('/api/demo')).status, 403);
+  // start: the practice copy is built, checked and filled
+  let st = ok(await A.post('/api/demo/start'), 200);
+  assert.equal(st.on, true); assert.equal(st.started_by_name, 'Asha Admin'); assert.ok(st.counts.sales >= 5);
+  assert.equal((await A.post('/api/demo/start')).status, 409);
+  const me = await T.get('/api/me');
+  assert.equal(me.data.demo.on, true); assert.equal(me.res.headers.get('x-demo-time'), 'on');
+  // the pages show the practice data: made-up customers, the real Book Master
+  const sales = ok(await T.get('/api/sales'), 200);
+  assert.ok(!sales.rows.some(r => r.customer_name === 'Real Parent'));
+  assert.ok((await M.get('/api/sales')).data.rows.some(r => r.customer_name === 'Anu Thomas'));
+  assert.ok((await T.get('/api/books')).data.some(b => b.id === maam.id));
+  // work done now goes to the practice copy only
+  ok(await T.post('/api/sales', { customer_name: 'Practice Person', customer_phone: '9600000088', address: 'Practice road', state: 'Kerala', location: 'Kollam', pin: '691001', items: [{ book_id: maam.id, qty: 2 }] }));
+  ok(await T.post('/api/calls', { phone: '9600000088', status: 'Answered', outcome: 'Interested' }));
+  assert.ok((await T.get('/api/sales')).data.rows.some(r => r.customer_name === 'Practice Person'));
+  assert.deepEqual(await real(), before);
+  // users and access stay as they are in the real app
+  assert.equal((await A.post('/api/users', { name: 'New Person', email: 'np@x.in', password: 'pass-word-1', role: 'telesales' })).status, 423);
+  assert.equal((await A.send('PUT', '/api/access', { access: {} })).status, 423);
+  assert.ok(ok(await A.get('/api/users'), 200).length >= 5);
+  // a real customer's link still saves to the real data; a link made now opens the practice copy
+  let v = ok(await anon.get(`/api/public/feedback/${realToken}`), 200);
+  assert.equal(v.practice, false);
+  ok(await anon.post(`/api/public/feedback/${realToken}`, { stars: 4, comment: 'Real answer during the demo', style: 'A' }), 200);
+  assert.equal((await db.get('SELECT comment FROM feedback WHERE token = ?', [realToken])).comment, 'Real answer during the demo');
+  const pc = (await T.get('/api/customers?q=9600000088')).data.rows[0];
+  const practiceToken = ok(await T.post('/api/feedback/links', { customer_ids: [pc.id] }), 200).links[pc.id];
+  v = ok(await anon.get(`/api/public/feedback/${practiceToken}`), 200);
+  assert.equal(v.practice, true);
+  assert.equal(await db.get('SELECT 1 AS x FROM feedback WHERE token = ?', [practiceToken]), undefined);
+  // stop: back on the real data
+  assert.equal((await T.post('/api/demo/stop')).status, 403);
+  st = ok(await A.post('/api/demo/stop'), 200);
+  assert.equal(st.on, false); assert.equal(st.last.stopped_by_name, 'Asha Admin');
+  assert.equal((await T.get('/api/me')).data.demo, null);
+  assert.ok((await T.get('/api/sales')).data.rows.some(r => r.customer_name === 'Real Parent'));
+  assert.ok(!(await T.get('/api/sales')).data.rows.some(r => r.customer_name === 'Practice Person'));
+  assert.equal((await anon.get(`/api/public/feedback/${practiceToken}`)).status, 404); // practice links close with the demo
+  ok(await A.post('/api/users', { name: 'New Person', email: 'np@x.in', password: 'pass-word-1', role: 'telesales' }));
+  // the next demo carries on from the last one; Reset puts the sample back
+  ok(await A.post('/api/demo/start'), 200);
+  assert.ok((await T.get('/api/sales')).data.rows.some(r => r.customer_name === 'Practice Person'));
+  assert.ok((await A.get('/api/users')).data.some(u => u.email === 'np@x.in'));
+  st = ok(await A.post('/api/demo/reset'), 200);
+  assert.ok(!(await T.get('/api/sales')).data.rows.some(r => r.customer_name === 'Practice Person'));
+  assert.ok((await M.get('/api/sales')).data.rows.some(r => r.customer_name === 'Anu Thomas'));
+  ok(await A.post('/api/demo/stop'), 200);
+  // the real data never knew about any of it
+  const after = await real();
+  assert.equal(after.sales, before.sales); assert.equal(after.customers, before.customers); assert.equal(after.calls, before.calls);
+  assert.equal(after.stock, before.stock); assert.equal(after.moves, before.moves);
+  assert.equal(await db.get(`SELECT 1 AS x FROM settings WHERE key = 'demo_marker'`), undefined);
+  assert.equal((await db.get(`SELECT COUNT(*) AS n FROM demo.settings WHERE key = 'demo_marker'`)).n, 1);
+  // the stock in the practice copy adds up to its history
+  const bad = await db.all(`SELECT b.id FROM demo.books b LEFT JOIN (SELECT book_id, SUM(on_hand_delta) AS oh, SUM(reserved_delta) AS rs FROM demo.stock_movements GROUP BY book_id) m ON m.book_id = b.id
+    WHERE b.kind = 'Book' AND (b.on_hand <> COALESCE(m.oh, 0) OR b.reserved <> COALESCE(m.rs, 0))`);
+  assert.deepEqual(bad, []);
+});

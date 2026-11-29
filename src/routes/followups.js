@@ -281,6 +281,7 @@ function publicRoutes(app, db) {
     const bookId = await reviews.bookFor(db, f.customer_id);
     const book = bookId ? await db.get('SELECT name, name_ml FROM books WHERE id = ?', [bookId]) : null;
     return {
+      practice: !!db.practice, // a link made during Demo time
       book_name: book ? book.name : null, book_name_ml: book ? book.name_ml || null : null,
       style, lang: f.lang || null,
       first_name: /^name\b/i.test(first) ? '' : first.slice(0, 40), name_shown: reviews.nameShown(f.name), place_shown: reviews.placeShown(f),

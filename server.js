@@ -23,6 +23,9 @@ async function main() {
   const pool = devDb ? new pg.Pool({ connectionString, max: 1 }) : databasePool({ max: 5 });
   const applied = await applyMigrations(pool);
   if (applied.length) console.log('Applied migrations:', applied.join(', '));
+  // The Demo time practice copy gets the same updates, in its own schema.
+  const appliedDemo = await applyMigrations(pool, undefined, undefined, { schema: 'demo' });
+  if (appliedDemo.length) console.log('Applied to the practice copy:', appliedDemo.length, 'migrations');
   const db = createDb(pool);
   await ensureInitialAdmin(db);
   const port = Number(process.env.PORT || 3000);

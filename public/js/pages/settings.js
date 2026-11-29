@@ -1,5 +1,5 @@
 // Settings (Admin): theme, discounts, charges, and the choices offered in the app's dropdown lists.
-import { api, esc, html, raw, onSubmit, toast, state, applyTheme, options } from '../core.js';
+import { api, get, esc, html, raw, onSubmit, toast, state, applyTheme, options } from '../core.js';
 import * as users from './users.js';
 import * as accessPage from './access.js';
 
@@ -33,13 +33,48 @@ export async function render(page, ctx = {}) {
     <div id="set-tab"></div>`;
   const sub = page.querySelector('#set-tab');
   await ({ general: renderGeneral, users: users.render, access: accessPage.render })[tab](sub, ctx);
+  if (state.demo && tab !== 'general') sub.insertAdjacentHTML('afterbegin', '<div class="notice warn"><b>Demo time is on.</b> Users and Roles & access cannot be changed until the Admin stops it (Settings → General → Demo time).</div>');
+}
+
+// ---------- Demo time ----------
+const when = iso => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '');
+async function renderDemo(box) {
+  const d = await get('/api/demo');
+  const c = d.counts;
+  const lastLine = d.last ? `Last demo: ${esc(when(d.last.started_at))} to ${esc(when(d.last.stopped_at))}, by ${esc(d.last.started_by_name || '—')}.` : 'No demo yet.';
+  const kept = c && c.customers ? `The practice data carries on from the last demo: ${c.sales} orders (${c.sales_added} added in demos), ${c.customers} customers, ${c.calls} calls.` : 'The first demo fills the practice data: your Book Master, prices and settings, with made-up customers, orders and calls.';
+  box.innerHTML = `<h2>Demo time</h2>
+    <p class="muted">For training or showing the app. While Demo time is on, <b>everyone</b> works on practice data: your Book Master, prices and settings, with made-up customers, orders and calls. Nothing done then reaches the real data. Everyone keeps their own login, password and access.</p>
+    ${d.on ? `<div class="demo-state on" role="status"><span class="dot" aria-hidden="true"></span><div><b>Demo time is on</b> — started by ${esc(d.started_by_name || '—')} at ${esc(when(d.started_at))}.<br><span class="muted small">No real work can be recorded until you stop it. Customers' own feedback links still save to the real data.</span></div></div>
+      <div class="btn-row"><button class="btn primary" type="button" data-demo="stop">Stop demo — back to real data</button><button class="btn" type="button" data-demo="ask-reset">Reset practice data</button></div>`
+    : `<div class="demo-state" role="status"><span class="dot" aria-hidden="true"></span><div><b>Demo time is off.</b> Everyone is working on the real data.<br><span class="muted small">${kept} ${lastLine}</span></div></div>
+      <p class="small"><b>When you start it:</b></p><ul class="small demo-list"><li>Everyone signed in moves to the practice data straight away; a yellow DEMO TIME band shows at the top of every page.</li>
+        <li>Settings → Users and Roles & access are locked; they stay as they are in the real app.</li><li>It stays on until you press <b>Stop demo</b>.</li></ul>
+      <div class="btn-row"><button class="btn primary" type="button" data-demo="ask-start">Start Demo time…</button>${c && c.customers ? '<button class="btn" type="button" data-demo="ask-reset">Reset practice data</button>' : ''}</div>`}
+    <div id="demo-confirm"></div>`;
+  const confirmBox = box.querySelector('#demo-confirm');
+  box.onclick = async e => {
+    const b = e.target.closest('[data-demo]'); if (!b) return;
+    const what = b.dataset.demo;
+    if (what === 'ask-start') { confirmBox.innerHTML = '<div class="notice warn"><b>Start Demo time for everyone?</b> Anyone recording real orders or calls right now moves to the practice data, and what they save will not count. <div class="btn-row top-gap"><button class="btn primary" type="button" data-demo="start">Yes, start Demo time</button><button class="btn" type="button" data-demo="cancel">Cancel</button></div></div>'; confirmBox.querySelector('[data-demo="start"]').focus(); return; }
+    if (what === 'ask-reset') { confirmBox.innerHTML = '<div class="notice warn"><b>Reset the practice data?</b> Everything practised in demos is cleared, and the sample orders, customers and calls come back as at the first demo. The real data is not touched. <div class="btn-row top-gap"><button class="btn primary" type="button" data-demo="reset">Yes, reset</button><button class="btn" type="button" data-demo="cancel">Cancel</button></div></div>'; return; }
+    if (what === 'cancel') { confirmBox.innerHTML = ''; return; }
+    const label = { start: 'Starting Demo time…', stop: 'Stopping…', reset: 'Resetting the practice data…' }[what];
+    box.querySelectorAll('button').forEach(x => { x.disabled = true; }); b.textContent = label;
+    try {
+      await api('POST', `/api/demo/${what}`);
+      // Start and stop: the app switches over and says so (app.js). Reset: just redraw.
+      if (what === 'reset') { toast('Practice data reset'); renderDemo(box); } else window.dispatchEvent(new Event('nm:demo'));
+    } catch (err) { toast(err.message, 'error'); renderDemo(box); }
+  };
 }
 
 async function renderGeneral(page) {
   const { lists, locked, listNames } = state; const ch = state.charges || {};
   const d = state.discounts || {}; const groups = state.discountGroups || []; const chans = state.discountChannels || [];
   const current = document.documentElement.dataset.theme || 'green';
-  page.innerHTML = html`<section class="panel"><h2>Theme</h2><p class="muted">The colours of the whole app, the logo and the sign-in page included, for everyone. Others see it the next time they open the app.</p>
+  page.innerHTML = html`<section class="panel demo-panel" id="demo-panel"><h2>Demo time</h2><p class="muted">Loading…</p></section>
+    <section class="panel"><h2>Theme</h2><p class="muted">The colours of the whole app, the logo and the sign-in page included, for everyone. Others see it the next time they open the app.</p>
       <form id="f-theme" novalidate><div class="swatches" role="radiogroup" aria-label="Theme">${raw((state.themes || Object.keys(THEME_NAMES)).map(t => `<label class="swatch t-${t}"><input type="radio" name="name" value="${t}" ${t === current ? 'checked' : ''}><span class="chip-colour" aria-hidden="true"></span><span>${esc(THEME_NAMES[t] || t)}</span></label>`).join(''))}</div>
         <button class="btn primary" type="submit">Use this theme</button></form></section>
     <section class="panel"><h2>Discounts</h2><p class="muted">Percent off the MRP for each kind of set and channel. Single books, single series and onsite or exhibition sales sell at MRP. Which set belongs to which group is set in the Book Master.</p>
@@ -77,6 +112,7 @@ async function renderGeneral(page) {
           <div class="hint">Needed by the app and cannot be removed: ${esc(locked[k].join(', '))}. Removing a choice does not change records that already use it.</div></div>
         <button class="btn primary" type="submit">Save ${esc(listNames[k].toLowerCase())}</button></form></section>`).join(''))}
 `;
+  renderDemo(page.querySelector('#demo-panel')).catch(err => { page.querySelector('#demo-panel').innerHTML = `<h2>Demo time</h2><div class="notice error">${esc(err.message)}</div>`; });
   onSubmit(page.querySelector('#f-theme'), async v => { const r = await api('PUT', '/api/settings/theme', { name: v.name }); applyTheme(r.name); toast('Theme changed'); renderGeneral(page); });
   page.querySelector('#f-theme').addEventListener('change', e => { if (e.target.name === 'name') applyTheme(e.target.value); }); // a preview; saved with the button
   onSubmit(page.querySelector('#f-disc'), async v => {

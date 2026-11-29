@@ -8,7 +8,8 @@ const PUBLIC = 'u.id, u.name, u.email, u.role, u.active, u.created_at';
 
 module.exports = (app, { db, access, requireAdmin, requireWide }) => {
   // The signed-in user, with what their role may see (View) and change (Edit) in each area.
-  app.get('/api/me', async (req, res) => res.json({ user: { ...req.user, perms: await access.permsFor(req.user.role), own: await access.ownFor(req.user.role) } }));
+  app.get('/api/me', async (req, res) => res.json({ user: { ...req.user, perms: await access.permsFor(req.user.role), own: await access.ownFor(req.user.role) },
+    demo: req.demo ? { on: true, started_at: req.demo.started_at, started_by_name: req.demo.started_by_name } : null }));
 
   app.post('/api/me/password', async (req, res) => {
     const u = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);

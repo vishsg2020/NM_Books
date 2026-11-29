@@ -786,3 +786,17 @@ fieldset.wa-kinds { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; displ
 .rq > .panel { margin: 0; }
 .fbx-who { white-space: normal; }
 @media (max-width: 720px) { .tabs { overflow-x: auto; scrollbar-width: thin; } .tabs a { white-space: nowrap; flex: 0 0 auto; } }
+
+/* Demo time (29 Nov 2026): the band on every page while the app is on the practice data, and the Settings panel */
+.demo-bar { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 9px 16px;
+  background: repeating-linear-gradient(-45deg, #F4B400, #F4B400 14px, #F7C531 14px, #F7C531 28px); color: #3A2A00; font-size: 14px; border-bottom: 2px solid #C98F00; }
+.demo-tag { background: #3A2A00; color: #FFD54F; border-radius: 6px; padding: 2px 9px; letter-spacing: .06em; }
+.demo-sp { flex: 1; }
+.demo-bar .btn { background: #fff; color: #3A2A00; }
+.demo-state { display: flex; gap: 14px; align-items: center; border: 2px solid var(--line); background: var(--surface); border-radius: 12px; padding: 12px 16px; margin: 10px 0 12px; }
+.demo-state.on { border-color: #F4B400; background: #FFF8E1; }
+.demo-state .dot { flex: 0 0 22px; height: 22px; border-radius: 50%; background: #D5D5D0; box-shadow: inset 0 0 0 3px #fff; border: 1px solid #BDBDB5; }
+.demo-state.on .dot { background: #F4B400; border-color: #C98F00; }
+.demo-list { margin: 4px 0 12px 18px; padding: 0; }
+.demo-list li { margin: 3px 0; }
+@media (max-width: 900px) { .demo-bar { position: static; font-size: 13px; padding: 8px 12px; } }

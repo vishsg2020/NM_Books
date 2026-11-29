@@ -15,6 +15,9 @@ const { applyMigrations } = require('../src/migrate');
   try {
     const applied = await applyMigrations(pool, undefined, console.log);
     console.log(applied.length ? `Database is up to date (${applied.length} migration(s) applied).` : 'Database is already up to date.');
+    // The Demo time practice copy (its own schema, "demo") gets the same updates.
+    const demo = await applyMigrations(pool, undefined, () => {}, { schema: 'demo' });
+    console.log(demo.length ? `Practice copy is up to date (${demo.length} migration(s) applied).` : 'Practice copy is already up to date.');
   } finally {
     await pool.end();
   }

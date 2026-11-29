@@ -5,9 +5,14 @@ const cookieParser = require('cookie-parser');
 const { createAuth, requireAuth } = require('./auth');
 const { HttpError } = require('./util');
 const { createAccess } = require('./access');
+const demo = require('./demo');
 
 function createApp(db) {
   const app = express();
+  // Demo time: the routes get a db that is the practice copy during Demo time and the real data otherwise.
+  // Signing in, sessions and access rules always use the real data (db).
+  const practice = demo.createDemoDb(db.pool);
+  const sdb = demo.switchableDb(db, practice);
   app.disable('x-powered-by');
   // Netlify (and most hosts) sit behind a proxy; trust it so req.ip is the visitor's address.
   if (process.env.TRUST_PROXY || process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME) app.set('trust proxy', process.env.TRUST_PROXY || true);
@@ -36,9 +41,10 @@ function createApp(db) {
     }
     next();
   });
+  app.use(demo.middleware(db, practice));
 
   const access = createAccess(db);
-  const ctx = { db, auth, access, perm: access.perm, requireAdmin: access.requireAdmin, requireWide: access.requireWide };
+  const ctx = { db: sdb, auth, access, perm: access.perm, requireAdmin: access.requireAdmin, requireWide: access.requireWide };
   app.post('/api/login', async (req, res) => {
     const body = req.body || {};
     const user = await auth.login(req, res, body.email, body.password);
@@ -50,7 +56,7 @@ function createApp(db) {
   app.get('/api/theme', async (_req, res) => { res.set('Cache-Control', 'no-cache'); res.json({ name: await require('./routes/settings').getTheme(db) }); });
 
   // The customer feedback page: public, no sign-in. Each link carries one customer's random token.
-  require('./routes/followups').publicRoutes(app, db);
+  require('./routes/followups').publicRoutes(app, sdb);
   app.get('/f/:token', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, '..', 'public', 'feedback.html')); });
   app.use('/api', requireAuth);
   app.use('/api', (req, _res, next) => { if (req.body === undefined) req.body = {}; next(); });
@@ -73,6 +79,7 @@ function createApp(db) {
   require('./routes/pricelist')(app, ctx);
   require('./routes/delivery')(app, ctx);
   require('./routes/reviews')(app, ctx);
+  require('./routes/demo')(app, ctx);
 
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found')));
   // Code and pages are re-checked on every load, so an update shows up at once; fonts and images can be kept.

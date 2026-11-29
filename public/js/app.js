@@ -117,7 +117,10 @@ function renderShell() {
     return (g.group ? `<li class="nav-group" aria-hidden="true">${esc(g.group)}</li>` : '') +
       items.map(i => `<li><a href="#/${i.path}" data-nav="${i.path}">${esc(i.label)}</a></li>`).join('');
   }).join('');
-  app.innerHTML = `
+  const demo = state.demo;
+  app.innerHTML = `${demo ? `<div class="demo-bar" role="status"><b class="demo-tag">DEMO TIME</b><span><b>Practice data.</b> Nothing you do now is saved to the real books, stock, customers or orders.</span>
+      <span class="demo-sp"></span><span class="small">Started${demo.started_by_name ? ' by ' + esc(demo.started_by_name) : ''}${demo.started_at ? ' · ' + esc(new Date(demo.started_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })) : ''}</span>
+      ${isAdmin() ? '<button class="btn small" type="button" id="demo-stop">Stop demo</button>' : ''}</div>` : ''}
     <div class="topbar"><button type="button" id="menu-btn" aria-expanded="false" aria-controls="side">Menu</button>
       <span class="brand-mark logo-mask" aria-hidden="true"></span><strong>Nalla Malayalam</strong></div>
     <div class="shell">
@@ -133,6 +136,10 @@ function renderShell() {
       </nav>
       <main class="main" id="page" tabindex="-1"></main>
     </div>`;
+  document.getElementById('demo-stop')?.addEventListener('click', async e => {
+    e.target.disabled = true; e.target.textContent = 'Stopping…';
+    try { await api('POST', '/api/demo/stop'); window.dispatchEvent(new Event('nm:demo')); } catch (err) { toast(err.message, 'error'); e.target.disabled = false; e.target.textContent = 'Stop demo'; }
+  });
   document.getElementById('logout').addEventListener('click', async () => {
     await api('POST', '/api/logout').catch(() => {});
     state.me = null; renderLogin('You have signed out.');
@@ -180,7 +187,7 @@ async function route() {
 async function boot() {
   try {
     const r = await get('/api/me');
-    state.me = r.user;
+    state.me = r.user; state.demo = r.demo || null;
   } catch { state.me = null; }
   if (!state.me) return renderLogin();
   await loadLookups();
@@ -195,5 +202,17 @@ window.addEventListener('nm:signed-out', () => { if (state.me) { state.me = null
 window.addEventListener('nm:changed', () => { loadLookups().catch(() => {}); });
 // After Roles & access is saved: fetch this user's access again and redraw the menu and page.
 window.addEventListener('nm:access', async () => { try { state.me = (await get('/api/me')).user; renderShell(); await route(); } catch { /* next load */ } });
+// Demo time started or stopped (here, or by the Admin elsewhere): reload everything on the other data, and say so.
+let demoSwitching = false;
+window.addEventListener('nm:demo', async () => {
+  if (demoSwitching || !state.me) return; demoSwitching = true;
+  try {
+    const was = !!state.demo; const r = await get('/api/me'); state.me = r.user; state.demo = r.demo || null;
+    if (was !== !!state.demo) {
+      await loadLookups(); renderShell(); await route();
+      toast(state.demo ? 'Demo time has started: you are now on practice data. Nothing you do is saved to the real data.' : 'Demo time has ended: you are back on the real data.');
+    } else { renderShell(); await route(); }
+  } catch { /* next request tries again */ } finally { demoSwitching = false; }
+});
 window.addEventListener('unhandledrejection', e => { toast(e.reason?.message || 'Something went wrong', 'error'); });
 boot();

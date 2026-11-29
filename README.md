@@ -51,6 +51,7 @@ src/auth.js             login, sessions, throttling
 src/access.js           roles & access: areas, defaults, perm(area) check
 src/stock.js            the ONE place stock figures change
 src/audit.js            audit trail helper (old/new values, user, time, reason)
+src/demo.js             Demo time: the practice copy (schema "demo"), the per-request switch, start/stop/reset, sample data
 src/routes/*.js         users, books, inventory, customers, sales (+ sales-create), dashboard
 public/                 the web app (index.html, styles.css, js/core.js, js/app.js, js/pages/*)
 scripts/                seed-demo.js, migrate.js, backup.js, bootstrap.js, load-env.js
@@ -60,6 +61,12 @@ test/acceptance.test.js API acceptance tests
 Deployment is the same as the school app: create a Supabase project, set `DATABASE_URL` (Transaction pooler, port 6543) and the `INITIAL_ADMIN_*` variables in Netlify, and deploy. Use a **separate** Supabase project or database from the school app.
 
 **Security:** every API route checks the role on the server; state-changing calls need JSON plus an `X-Requested-With` header (CSRF defence); strict CSP; login throttling; deactivating a user or changing their role ends their sessions; row-level security blocks Supabase's public Data API.
+
+
+**Demo time (29 Nov 2026).** For training or showing the app, the Admin turns on **Settings → General → Demo time** (it asks to confirm first). While it is on, the whole app, for everyone, works on a practice copy kept in its own Postgres schema, `demo`, in the same database; nothing done then reaches the real data. A yellow striped **DEMO TIME** band shows on every page (with **Stop demo** for the Admin), and every API response carries `X-Demo-Time: on|off`, so open pages switch over at once when it starts or stops. It stays on until the Admin stops it.
+- How the switch works (`src/demo.js`): during Demo time each query of a request runs in a transaction that begins with `SET LOCAL search_path TO demo` — that schema only, so a table missing there is an error, never the real table. This works through Supabase's transaction pooler and on the local database. An `AsyncLocalStorage` holds which data the request uses; the routes get a db that follows it (`switchableDb`). Practice queries cost a few extra round trips each.
+- Always the real data: signing in and sessions, `/api/me`, Users, Roles & access (both locked for changes during Demo time, HTTP 423), the Demo time controls, the theme. A customer's own feedback link keeps saving to the real data; a link made during a demo opens the practice copy, with a "Practice link" band.
+- The practice copy is built by the same migrations (`applyMigrations(pool, dir, log, { schema: 'demo' })`, run by `npm run migrate` on deploy and by `server.js`). Starting checks it is the practice copy (`current_schema()` is `demo`, and a `demo_marker` settings row exists there and not in the real data) and refuses otherwise. The first start fills it: the real Book Master, pack contents, prices, costs, coupons and settings, with made-up customers (phone numbers 90000 001xx), orders on every channel with stock and payments that add up, calls, a follow-up list and two feedback answers (one agreed for the website). Every start brings in everyone's login (no passwords) and the access rules. It carries on from one demo to the next; **Reset practice data** empties it and fills the sample again. Start, stop and reset are in the real audit log (`demo_time_started`, `demo_time_stopped`, `demo_data_reset`); the state is the `demo_time` settings row.
 
 ---
 
@@ -226,6 +233,6 @@ Each order becomes a Tele-sales sale, Delivered and fully paid, with "Verified B
 
 ## 8. Tests
 
-`npm test` runs 49 API acceptance tests in two files side by side, each with its own fresh database (about 2 minutes): `test/acceptance.test.js` (34 tests: Phase 1 and the first additions; `npm run test:core`) and `test/features.test.js` (15 tests: roles & access and the features since; `npm run test:features`). Shared set-up is in `test/helpers.js`. They cover: rejected unauthenticated/cross-site requests · user management per role · Book Master and its audit trail · manual stock movements and the no-negative-stock rule · tele-sales, online and onsite sales · customer matching by contact number · per-role visibility · multiple payments · dispatch deducting once under simultaneous clicks · cancellation releasing stock · returns · stock equal to its movement history · no overselling under simultaneous orders · dashboard figures matching the records.
+`npm test` runs 50 API acceptance tests in two files side by side, each with its own fresh database (about 2 minutes): `test/acceptance.test.js` (34 tests: Phase 1 and the first additions; `npm run test:core`) and `test/features.test.js` (16 tests: roles & access and the features since; `npm run test:features`). Shared set-up is in `test/helpers.js`. They cover: rejected unauthenticated/cross-site requests · user management per role · Book Master and its audit trail · manual stock movements and the no-negative-stock rule · tele-sales, online and onsite sales · customer matching by contact number · per-role visibility · multiple payments · dispatch deducting once under simultaneous clicks · cancellation releasing stock · returns · stock equal to its movement history · no overselling under simultaneous orders · dashboard figures matching the records.
 
 Note on the local database: the built-in development Postgres is a single shared session, so the app gives it one connection and requests take turns. Supabase uses a normal connection pool; stock changes are single guarded statements backed by database CHECK constraints, so they are safe there too.

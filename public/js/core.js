@@ -19,6 +19,9 @@ export async function api(method, url, body) {
     throw new ApiError(0, { error: 'Cannot reach the server. Check your connection and try again.' });
   }
   const data = await res.json().catch(() => null);
+  // Demo time started or stopped since this page loaded: switch the whole app over (see app.js).
+  const demoNow = res.headers.get('X-Demo-Time');
+  if (demoNow && state.me && (demoNow === 'on') !== !!state.demo) window.dispatchEvent(new Event('nm:demo'));
   if (res.status === 401 && url !== '/api/login') { window.dispatchEvent(new Event('nm:signed-out')); }
   if (!res.ok) throw new ApiError(res.status, data);
   return data;

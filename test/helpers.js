@@ -24,7 +24,7 @@ function client() {
     const sc = res.headers.get('set-cookie');
     if (sc) cookie = sc.split(';')[0];
     const data = await res.json().catch(() => null);
-    return { status: res.status, data };
+    return { status: res.status, data, res };
   }
   return {
     send: (m, u, b) => call(m, u, b), cookie: () => cookie, get: u => call('GET', u), post: (u, b) => call('POST', u, b), patch: (u, b) => call('PATCH', u, b),

@@ -242,7 +242,7 @@ function renderF() {
 function render(focusSel) {
   document.body.className = `fp fp-${STYLE()}`;
   document.documentElement.lang = lang;
-  box.innerHTML = ({ A: renderA, C: renderC, E: renderE, F: renderF })[STYLE()]();
+  box.innerHTML = (d.practice ? `<div class="fp-practice" role="status"><b>DEMO TIME</b> Practice link: answers go to the practice data.</div>` : '') + ({ A: renderA, C: renderC, E: renderE, F: renderF })[STYLE()]();
   if (focusSel) box.querySelector(focusSel)?.focus();
   if (STYLE() === 'C') box.querySelector('.fp-chat')?.lastElementChild?.scrollIntoView({ block: 'end' });
 }
