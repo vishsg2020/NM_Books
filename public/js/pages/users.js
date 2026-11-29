@@ -1,6 +1,9 @@
 import { api, get, esc, html, raw, pill, table, drawer, onSubmit, options, toast, roleName, ROLES, state, fmtStamp } from '../core.js';
 
 const OLD = u => /@imported\.invalid$/i.test(u.email || '');
+const devices = n => `${n} ${n === 1 ? 'device' : 'devices'}`;
+/** "Signed in on 2 devices · last used today, 7:40 pm" */
+const signedInLine = (n, last) => (n ? `On <b>${devices(n)}</b>${last ? ` · last used ${esc(fmtStamp(last))}` : ''}.` : 'Not signed in anywhere.');
 
 export async function render(page) {
   const users = await get('/api/users');
@@ -36,7 +39,9 @@ function userForm(u, after) {
         <div class="hint">${editing ? 'Leave blank to keep the current password. ' : ''}At least 8 characters. Share it privately.</div></div>
       ${raw(editing && !self ? `<label class="check"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Can sign in</label>` : '')}
       ${raw(editing && !OLD(u) ? '<div class="field top-gap" id="u-old-f"></div>' : '')}
-    </form>`,
+    </form>
+    ${raw(editing ? `<section class="signed-in" aria-labelledby="u-si-h"><h3 id="u-si-h">Signed in</h3><p class="small" id="u-si">${signedInLine(Number(u.devices || 0), u.last_used)}<br><span class="muted">Stays signed in while in use; signed out after 30 days without opening the app.</span></p>
+      ${u.devices ? `<button class="btn" type="button" id="u-out">${self ? 'Sign out my other devices' : 'Sign out everywhere'}</button>` : ''}<p class="muted small">For a lost phone or a shared computer. ${self ? 'You stay signed in here.' : 'They sign in again with their password.'} A new password also signs them out everywhere.</p></section>` : '')}`,
     foot: `<button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" form="u-form">${editing ? 'Save user' : 'Add user'}</button>`,
     onMount: (d, close) => {
       const sel = d.querySelector('#u-role'); const warn = d.querySelector('#u-role-warn');
@@ -52,6 +57,14 @@ function userForm(u, after) {
           w.classList.toggle('hidden', !o);
         });
       }).catch(() => oldBox.remove());
+      d.querySelector('#u-out')?.addEventListener('click', async e => {
+        e.target.disabled = true;
+        try {
+          const r = await api('POST', `/api/users/${u.id}/sign-out-everywhere`);
+          toast(r.signed_out ? `${u.name} signed out on ${devices(r.signed_out)}` : 'Nothing to sign out');
+          d.querySelector('#u-si').innerHTML = `${signedInLine(self ? 1 : 0, self ? new Date().toISOString() : null)}`; e.target.remove(); after();
+        } catch (err) { toast(err.message, 'error'); e.target.disabled = false; }
+      });
       sel?.addEventListener('change', () => { if (!warn) return;
         warn.textContent = `Changing the role from ${roleName(u.role)} to ${roleName(sel.value)} signs ${u.name} out. They sign in again with the same password.`;
         warn.classList.toggle('hidden', sel.value === u.role); });
@@ -76,7 +89,20 @@ export async function renderAccount(page) {
     <section class="panel"><form id="pw-form" novalidate>
       <div class="field"><label for="pw-c">Current password</label><input id="pw-c" name="current_password" type="password" autocomplete="current-password"></div>
       <div class="field"><label for="pw-n">New password</label><input id="pw-n" name="new_password" type="password" minlength="8" autocomplete="new-password"><div class="hint">At least 8 characters.</div></div>
-      <button class="btn primary" type="submit">Change password</button></form></section>`;
+      <p class="muted small">Changing your password signs you out on your other phones and computers. You stay signed in here.</p>
+      <button class="btn primary" type="submit">Change password</button></form></section>
+    <section class="panel" aria-labelledby="me-si-h"><h2 id="me-si-h">Signed in</h2><div id="me-si"><p class="muted">Loading…</p></div></section>`;
   const form = page.querySelector('#pw-form');
-  onSubmit(form, async v => { await api('POST', '/api/me/password', v); form.reset(); toast('Password changed'); });
+  const box = page.querySelector('#me-si');
+  const show = async () => {
+    const s = await get('/api/me/sessions');
+    box.innerHTML = `<p class="small">On <b>${devices(s.devices)}</b>${s.devices > 1 ? ' (this one included)' : ''}. You stay signed in while you use the app, and are signed out after ${s.days} days without opening it.</p>
+      ${s.devices > 1 ? '<button class="btn" type="button" id="me-out">Sign out my other devices</button>' : ''}`;
+    box.querySelector('#me-out')?.addEventListener('click', async e => {
+      e.target.disabled = true;
+      try { const r = await api('POST', '/api/me/sign-out-others'); toast(`Signed out on ${devices(r.signed_out)}`); show(); } catch (err) { toast(err.message, 'error'); e.target.disabled = false; }
+    });
+  };
+  show().catch(err => { box.innerHTML = `<div class="notice error">${esc(err.message)}</div>`; });
+  onSubmit(form, async v => { await api('POST', '/api/me/password', v); form.reset(); toast('Password changed. Your other devices are signed out.'); show().catch(() => {}); });
 }

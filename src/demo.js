@@ -101,7 +101,7 @@ function middleware(live, demo) {
     res.set('X-Demo-Time', st.on ? 'on' : 'off');
     req.demo = st.on ? st : null;
     if (!st.on || !req.path.startsWith('/api/')) return next();
-    if (LOCKED.test(req.path) && req.method !== 'GET') return next(new HttpError(423, 'Users and Roles & access cannot be changed during Demo time. Stop Demo time first.'));
+    if (LOCKED.test(req.path) && req.method !== 'GET' && !/\/sign-out-everywhere$/.test(req.path)) return next(new HttpError(423, 'Users and Roles & access cannot be changed during Demo time. Stop Demo time first.'));
     if (ALWAYS_REAL.test(req.path)) return next();
     // A customer's own feedback link (public): real links keep saving to the real data; a link made during a
     // demo opens the practice copy.

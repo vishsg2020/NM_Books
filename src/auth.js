@@ -4,7 +4,12 @@ const bcrypt = require('bcryptjs');
 const { HttpError } = require('./util');
 
 const COOKIE = 'nmb_session';
-const SESSION_HOURS = Number(process.env.SESSION_HOURS || 12);
+// A sign-in lasts while it is used: each use renews it (at most once an hour, to spare the database), and it ends
+// after SESSION_DAYS without use. Signing out, a password change, deactivation, a role change or "Sign out
+// everywhere" end it at once.
+const SESSION_DAYS = Number(process.env.SESSION_DAYS || 30);
+const SESSION_MS = SESSION_DAYS * 864e5;
+const RENEW_MS = 3600e3;
 const MAX_FAILURES = 10;
 const WINDOW_MIN = 15;
 // HTTPS-only cookie on Netlify (always HTTPS) or when NODE_ENV=production; plain cookie for http://localhost.
@@ -22,6 +27,8 @@ function hashPassword(pw) {
   if (pw.length > 200) throw new HttpError(400, 'Password is too long');
   return bcrypt.hashSync(pw, 10);
 }
+
+const setCookie = (res, token) => res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: SECURE_COOKIE, maxAge: SESSION_MS, path: '/' });
 
 function createAuth(db) {
   // Throttle failed sign-ins per email + IP. Stored in the database so it holds across serverless instances.
@@ -45,13 +52,10 @@ function createAuth(db) {
     if (!ok) { await noteFailure(key); throw new HttpError(401, 'Incorrect email or password'); }
     await db.run('DELETE FROM login_failures WHERE key = ? OR first_at < now() - interval \'1 day\'', [key]);
     const token = crypto.randomBytes(32).toString('base64url');
-    const expires = new Date(Date.now() + SESSION_HOURS * 3600e3).toISOString();
-    await db.run('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?,?,?)', [hashToken(token), u.id, expires]);
-    await db.run('DELETE FROM sessions WHERE expires_at < ?', [new Date().toISOString()]);
-    res.cookie(COOKIE, token, {
-      httpOnly: true, sameSite: 'lax', secure: SECURE_COOKIE,
-      maxAge: SESSION_HOURS * 3600e3, path: '/',
-    });
+    const now = new Date();
+    await db.run('INSERT INTO sessions (token_hash, user_id, expires_at, last_used_at) VALUES (?,?,?,?)', [hashToken(token), u.id, new Date(now.getTime() + SESSION_MS).toISOString(), now.toISOString()]);
+    await db.run('DELETE FROM sessions WHERE expires_at < ?', [now.toISOString()]);
+    setCookie(res, token);
     return { id: u.id, name: u.name, email: u.email, role: u.role };
   }
 
@@ -61,15 +65,22 @@ function createAuth(db) {
     res.clearCookie(COOKIE, { path: '/' });
   }
 
-  // Attaches req.user when a valid session cookie is present.
-  async function loadUser(req, _res, next) {
+  // Attaches req.user when a valid session cookie is present, and renews the sign-in while it is used.
+  async function loadUser(req, res, next) {
     try {
       const t = req.cookies && req.cookies[COOKIE];
       if (t) {
-        const s = await db.get(`SELECT u.id, u.name, u.email, u.role, u.active, s.expires_at
-          FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`, [hashToken(t)]);
-        if (s && s.active === 1 && s.expires_at > new Date().toISOString()) {
+        const hash = hashToken(t);
+        const s = await db.get(`SELECT u.id, u.name, u.email, u.role, u.active, s.expires_at, s.last_used_at
+          FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`, [hash]);
+        const now = new Date();
+        if (s && s.active === 1 && s.expires_at > now.toISOString()) {
           req.user = { id: s.id, name: s.name, email: s.email, role: s.role };
+          req.sessionHash = hash;
+          if (!s.last_used_at || now - Date.parse(s.last_used_at) >= RENEW_MS) {
+            await db.run('UPDATE sessions SET expires_at = ?, last_used_at = ? WHERE token_hash = ?', [new Date(now.getTime() + SESSION_MS).toISOString(), now.toISOString(), hash]);
+            setCookie(res, t);
+          }
         }
       }
       next();
@@ -84,4 +95,4 @@ function requireAuth(req, _res, next) {
   next();
 }
 
-module.exports = { createAuth, requireAuth, hashPassword, COOKIE, ROLES, SALES_ROLES, CHANNEL_OF };
+module.exports = { createAuth, requireAuth, hashPassword, COOKIE, SESSION_DAYS, ROLES, SALES_ROLES, CHANNEL_OF };

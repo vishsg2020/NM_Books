@@ -1,6 +1,6 @@
 'use strict';
 const bcrypt = require('bcryptjs');
-const { hashPassword, ROLES } = require('../auth');
+const { hashPassword, ROLES, SESSION_DAYS } = require('../auth');
 const { audit } = require('../audit');
 const { bad, notFound, conflict, str, oneOf, bool, idParam } = require('../util');
 
@@ -14,9 +14,23 @@ module.exports = (app, { db, access, requireAdmin, requireWide }) => {
   app.post('/api/me/password', async (req, res) => {
     const u = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
     if (!(await bcrypt.compare(String(req.body.current_password || ''), u.password_hash))) throw bad('Current password is incorrect');
-    await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(req.body.new_password), u.id]);
-    await audit(db, req.user, 'user', u.id, 'password_changed');
+    await db.tx(async t => {
+      await t.run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(req.body.new_password), u.id]);
+      // Signed out on every other phone and computer; this one stays signed in.
+      await t.run('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [u.id, req.sessionHash]);
+      await audit(t, req.user, 'user', u.id, 'password_changed');
+    });
     res.json({ ok: true });
+  });
+
+  // Where this person is signed in, and signing out the other devices.
+  const signedIn = async userId => (await db.get(`SELECT COUNT(*) AS devices, MAX(COALESCE(last_used_at, created_at)) AS last_used
+    FROM sessions WHERE user_id = ? AND expires_at > ?`, [userId, new Date().toISOString()]));
+  app.get('/api/me/sessions', async (req, res) => res.json({ ...(await signedIn(req.user.id)), days: SESSION_DAYS }));
+  app.post('/api/me/sign-out-others', async (req, res) => {
+    const r = await db.run('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [req.user.id, req.sessionHash]);
+    await audit(db, req.user, 'user', req.user.id, 'signed_out_other_devices', null, { devices: r.rowCount });
+    res.json({ signed_out: r.rowCount, ...(await signedIn(req.user.id)) });
   });
 
   // People who can be the sales person on a sale (for dropdowns and filters).
@@ -27,8 +41,10 @@ module.exports = (app, { db, access, requireAdmin, requireWide }) => {
 
   app.get('/api/users', requireAdmin, async (_req, res) => {
     res.json(await db.all(`SELECT ${PUBLIC}, (SELECT COUNT(*) FROM sales s WHERE s.salesperson_id = u.id) AS orders,
+        (SELECT COUNT(*) FROM sessions x WHERE x.user_id = u.id AND x.expires_at > @now) AS devices,
+        (SELECT MAX(COALESCE(x.last_used_at, x.created_at)) FROM sessions x WHERE x.user_id = u.id AND x.expires_at > @now) AS last_used,
         (SELECT string_agg(a.after_json::json->>'old_name', ', ' ORDER BY a.id) FROM audit_events a WHERE a.entity = 'user' AND a.entity_id = u.id AND a.action = 'old_name_linked') AS old_names
-      FROM users u ORDER BY u.active DESC, u.role, u.name`));
+      FROM users u ORDER BY u.active DESC, u.role, u.name`, { now: new Date().toISOString() }));
   });
 
   // Old order-sheet names: the inactive placeholders the imports made for each name in the sheets ("Megha", "Ajil"…).
@@ -89,6 +105,8 @@ module.exports = (app, { db, access, requireAdmin, requireWide }) => {
       await t.run('UPDATE users SET name = ?, role = ?, active = ? WHERE id = ?', [next.name, next.role, next.active, before.id]);
       if (b.password) {
         await t.run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(b.password), before.id]);
+        // A new password: signed out everywhere (the Admin setting their own keeps this device).
+        await t.run('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [before.id, before.id === req.user.id ? req.sessionHash : '']);
         await audit(t, req.user, 'user', before.id, 'password_reset');
       }
       // A deactivated user, or one whose role changed, must sign in again.
@@ -96,5 +114,16 @@ module.exports = (app, { db, access, requireAdmin, requireWide }) => {
       await audit(t, req.user, 'user', before.id, 'updated', before, next);
     });
     res.json(await db.get(`SELECT ${PUBLIC} FROM users u WHERE id = ?`, [before.id]));
+  });
+
+  // Admin: sign a person out on every phone and computer (a lost phone, a shared computer). The Admin doing it to
+  // themselves stays signed in on this device. Allowed during Demo time too.
+  app.post('/api/users/:id/sign-out-everywhere', requireAdmin, async (req, res) => {
+    const id = idParam(req.params.id);
+    const u = await db.get('SELECT id, name FROM users WHERE id = ?', [id]);
+    if (!u) throw notFound('User');
+    const r = await db.run('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [id, id === req.user.id ? req.sessionHash : '']);
+    await audit(db, req.user, 'user', id, 'signed_out_everywhere', null, { devices: r.rowCount });
+    res.json({ signed_out: r.rowCount });
   });
 };

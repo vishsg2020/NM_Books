@@ -643,3 +643,56 @@ test('demo time: everyone works on the practice copy; the real data is never tou
     WHERE b.kind = 'Book' AND (b.on_hand <> COALESCE(m.oh, 0) OR b.reserved <> COALESCE(m.rs, 0))`);
   assert.deepEqual(bad, []);
 });
+
+test('sign-ins: last while in use (30 days without use), renewed at most hourly; password change and Sign out everywhere end the others', async () => {
+  // a new person with two devices
+  ok(await A.post('/api/users', { name: 'Sini Sales', email: 'ss@test.invalid', password: pw, role: 'telesales' }));
+  const P1 = client(); const P2 = client();
+  const r1 = await P1.login('ss@test.invalid'); await P2.login('ss@test.invalid');
+  assert.match(r1.res.headers.get('set-cookie'), /Max-Age=2592000/);
+  const mine = await db.all(`SELECT s.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'ss@test.invalid' ORDER BY s.created_at`);
+  assert.equal(mine.length, 2);
+  const days = (Date.parse(mine[0].expires_at) - Date.now()) / 864e5;
+  assert.ok(days > 29.9 && days <= 30, `expires in ${days} days`);
+  // used within the hour: nothing written; older than an hour: renewed to 30 days, with a fresh cookie
+  const used = await P1.get('/api/me'); assert.equal(used.res.headers.get('set-cookie'), null);
+  await db.run(`UPDATE sessions SET last_used_at = ?, expires_at = ? WHERE token_hash = ?`, [new Date(Date.now() - 2 * 3600e3).toISOString(), new Date(Date.now() + 3600e3).toISOString(), mine[0].token_hash]);
+  const renewed = await P1.get('/api/me'); assert.equal(renewed.status, 200); assert.match(renewed.res.headers.get('set-cookie'), /Max-Age=2592000/);
+  const after = await db.get('SELECT expires_at FROM sessions WHERE token_hash = ?', [mine[0].token_hash]);
+  assert.ok(Date.parse(after.expires_at) - Date.now() > 29.9 * 864e5);
+  // 30 days without use: signed out
+  await db.run(`UPDATE sessions SET expires_at = ? WHERE token_hash = ?`, [new Date(Date.now() - 1000).toISOString(), mine[1].token_hash]);
+  assert.equal((await P2.get('/api/me')).status, 401);
+  await P2.login('ss@test.invalid');
+  // what the person and the Admin see
+  let me = ok(await P1.get('/api/me/sessions'), 200);
+  assert.equal(me.devices, 2); assert.equal(me.days, 30);
+  let row = (await A.get('/api/users')).data.find(u => u.email === 'ss@test.invalid');
+  assert.equal(row.devices, 2); assert.ok(row.last_used);
+  // signing out my other devices
+  assert.equal(ok(await P1.post('/api/me/sign-out-others'), 200).signed_out, 1);
+  assert.equal((await P2.get('/api/me')).status, 401); assert.equal((await P1.get('/api/me')).status, 200);
+  // a password change signs out the other devices, not this one
+  await P2.login('ss@test.invalid');
+  ok(await P1.post('/api/me/password', { current_password: pw, new_password: 'new-pass-word-2' }), 200);
+  assert.equal((await P2.get('/api/me')).status, 401); assert.equal((await P1.get('/api/me')).status, 200);
+  // the Admin setting a new password: signed out everywhere
+  const ss = row.id;
+  ok(await A.patch(`/api/users/${ss}`, { password: pw }), 200);
+  assert.equal((await P1.get('/api/me')).status, 401);
+  // Sign out everywhere (Admin only, audited); the Admin doing it to themselves keeps this device
+  await P1.login('ss@test.invalid'); await P2.login('ss@test.invalid');
+  assert.equal((await T.post(`/api/users/${ss}/sign-out-everywhere`)).status, 403);
+  assert.equal(ok(await A.post(`/api/users/${ss}/sign-out-everywhere`), 200).signed_out, 2);
+  assert.equal((await P1.get('/api/me')).status, 401); assert.equal((await P2.get('/api/me')).status, 401);
+  assert.ok(await db.get(`SELECT 1 AS x FROM audit_events WHERE entity = 'user' AND entity_id = ? AND action = 'signed_out_everywhere'`, [ss]));
+  const A2 = client(); await A2.login('a@x.in');
+  ok(await A2.post(`/api/users/${(await A2.get('/api/me')).data.user.id}/sign-out-everywhere`), 200);
+  assert.equal((await A2.get('/api/me')).status, 200); assert.equal((await A.get('/api/me')).status, 401);
+  await A.login('a@x.in');
+  // during Demo time Users are locked, but Sign out everywhere still works
+  ok(await A.post('/api/demo/start'), 200);
+  await P1.login('ss@test.invalid');
+  assert.equal(ok(await A.post(`/api/users/${ss}/sign-out-everywhere`), 200).signed_out, 1);
+  ok(await A.post('/api/demo/stop'), 200);
+});
