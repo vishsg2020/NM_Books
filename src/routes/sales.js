@@ -21,7 +21,7 @@ function paymentStatus(total, received, method) {
 
 const LIST = `s.id, s.sale_no, s.sale_date, s.channel, s.status, s.customer_id, s.customer_name, s.customer_phone, s.address,
   s.platform, s.platform_order_id, s.location_type, s.location_name, s.total_amount, s.amount_received,
-  (s.total_amount - s.amount_received) AS balance, s.payment_method, s.payment_status, s.due_date, s.salesperson_id,
+  GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0) AS balance, s.returned_amount, s.refunded_amount, s.payment_method, s.payment_status, s.due_date, s.salesperson_id,
   u.name AS salesperson_name, s.created_at,
   (SELECT COALESCE(SUM(i.qty),0) FROM sale_items i WHERE i.sale_id = s.id) AS total_qty,
   (SELECT string_agg(b.name || ' × ' || i.qty, ', ' ORDER BY i.id) FROM sale_items i JOIN books b ON b.id = i.book_id WHERE i.sale_id = s.id) AS books`;
@@ -44,7 +44,7 @@ module.exports = (app, { db, perm, access }) => {
   const ownSales = user => (access ? access.isOwn(user, 'sales') : false);
 
   async function load(id) {
-    const sale = await db.get(`SELECT s.*, (s.total_amount - s.amount_received) AS balance, u.name AS salesperson_name, cb.name AS created_by_name, c.code AS customer_code,
+    const sale = await db.get(`SELECT s.*, GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0) AS balance, u.name AS salesperson_name, cb.name AS created_by_name, c.code AS customer_code,
         c.pin AS customer_pin, c.location AS customer_district, c.state AS customer_state, c.address AS customer_address
       FROM sales s JOIN users u ON u.id = s.salesperson_id JOIN users cb ON cb.id = s.created_by
       LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = ?`, [id]);
@@ -55,6 +55,14 @@ module.exports = (app, { db, perm, access }) => {
     sale.imported = !!sale.import_ref;
     sale.payments = await db.all(`SELECT p.id, p.amount, p.method, p.paid_on, p.note, p.created_at, u.name AS user_name
       FROM payments p JOIN users u ON u.id = p.user_id WHERE p.sale_id = ? ORDER BY p.paid_on, p.id`, [id]);
+    // Returns and refunds (30 Nov 2026)
+    sale.returns = await db.all(`SELECT r.id, r.received_on, r.reason, r.note, r.amount, r.charges, r.refund_due, r.refund_status, r.closed_note, r.created_at, u.name AS user_name
+      FROM sale_returns r JOIN users u ON u.id = r.user_id WHERE r.sale_id = ? ORDER BY r.id`, [id]);
+    for (const r of sale.returns) r.items = await db.all(`SELECT ri.item_id, ri.qty, ri.damaged, ri.amount, b.name AS book_name
+      FROM sale_return_items ri JOIN sale_items i ON i.id = ri.item_id JOIN books b ON b.id = i.book_id WHERE ri.return_id = ? ORDER BY i.id`, [r.id]);
+    sale.refunds = await db.all(`SELECT f.id, f.return_id, f.amount, f.method, f.refunded_on, f.reference, f.note, f.created_at, u.name AS user_name
+      FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.sale_id = ? ORDER BY f.refunded_on, f.id`, [id]);
+    for (const it of sale.items) it.returned = sale.returns.reduce((a, r) => a + r.items.filter(x => x.item_id === it.id).reduce((q, x) => q + x.qty, 0), 0);
     return sale;
   }
 
@@ -65,8 +73,10 @@ module.exports = (app, { db, perm, access }) => {
     if (q.status === 'open') where.push(`s.status IN ('Confirmed','Packing','Ready to Dispatch')`);
     else if (q.status) { where.push('s.status = @status'); p.status = oneOf(q.status, STATUSES, { name: 'Status' }); }
     else where.push(`s.status <> 'Cancelled'`);
-    if (q.payment_status === 'outstanding') where.push(`s.amount_received < s.total_amount AND s.status <> 'Cancelled'`);
-    else if (q.payment_status === 'overdue') { where.push(`s.amount_received < s.total_amount AND s.status <> 'Cancelled' AND s.due_date < @today`); p.today = today(); }
+    if (q.payment_status === 'outstanding') where.push(`GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0) > 0 AND s.status <> 'Cancelled'`);
+    else if (q.payment_status === 'refund') where.push(`EXISTS (SELECT 1 FROM sale_returns r WHERE r.sale_id = s.id AND r.refund_status = 'Waiting')`);
+    else if (q.payment_status === 'returned') where.push('s.returned_amount > 0');
+    else if (q.payment_status === 'overdue') { where.push(`GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0) > 0 AND s.status <> 'Cancelled' AND s.due_date < @today`); p.today = today(); }
     else if (q.payment_status) { where.push('s.payment_status = @ps'); p.ps = oneOf(q.payment_status, PAY_STATUSES, { name: 'Payment status' }); }
     if (q.salesperson) { where.push('s.salesperson_id = @sp'); p.sp = idParam(q.salesperson); }
     if (q.customer_id) { where.push('s.customer_id = @cust'); p.cust = idParam(q.customer_id); }
@@ -82,8 +92,8 @@ module.exports = (app, { db, perm, access }) => {
     }
     const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
     const rows = await db.all(`SELECT ${LIST} FROM sales s JOIN users u ON u.id = s.salesperson_id ${w} ORDER BY s.sale_date DESC, s.id DESC LIMIT 501`, p);
-    const totals = await db.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(s.total_amount),0) AS amount, COALESCE(SUM(s.amount_received),0) AS received,
-        COALESCE(SUM(s.total_amount - s.amount_received),0) AS balance FROM sales s ${w}`, p);
+    const totals = await db.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(s.total_amount),0) AS amount, COALESCE(SUM(s.amount_received - s.refunded_amount),0) AS received,
+        COALESCE(SUM(GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0)),0) AS balance FROM sales s ${w}`, p);
     res.json({ rows: rows.slice(0, 500), truncated: rows.length > 500, totals });
   });
 
@@ -114,10 +124,10 @@ module.exports = (app, { db, perm, access }) => {
       if (!s) throw notFound('Sale');
       assertCanSee(req.user, s, own);
       if (s.status === 'Cancelled') throw unprocessable('This order is cancelled, so no payment can be recorded');
-      const balance = s.total_amount - s.amount_received;
+      const balance = Math.max(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0);
       if (amount > balance) throw bad(balance ? `Only ${inr(balance)} is outstanding on this order` : 'This order is already fully paid', { field: 'Amount' });
       const received = s.amount_received + amount;
-      const ps = paymentStatus(s.total_amount, received, s.payment_method);
+      const ps = paymentStatus(s.total_amount - s.returned_amount, received - s.refunded_amount, s.payment_method);
       const upd = await t.run('UPDATE sales SET amount_received = ?, payment_status = ?, updated_at = now_iso() WHERE id = ? AND amount_received = ?', [received, ps, id, s.amount_received]);
       if (!upd.rowCount) throw unprocessable('Another payment was recorded on this order just now. Reload and check the balance.');
       await t.run('INSERT INTO payments (sale_id, amount, method, paid_on, note, user_id) VALUES (?,?,?,?,?,?)', [id, amount, method, paidOn, note, req.user.id]);
@@ -166,7 +176,7 @@ module.exports = (app, { db, perm, access }) => {
       if (s.import_ref) throw unprocessable('This order was brought in from the old order sheet and is kept as history');
       if (target === from) return; // already there (repeat click)
       const DISPATCHED = FLOW.indexOf('Dispatched');
-      if (target < from && from >= DISPATCHED) throw unprocessable('A dispatched order cannot go back. Record returned books under Inventory instead.');
+      if (target < from && from >= DISPATCHED) throw unprocessable('A dispatched order cannot go back. Use Record a return on the order for books that came back.');
       // Claim the change first: if someone else moved the order in the meantime, nothing below runs twice.
       const claimed = await t.run('UPDATE sales SET status = ?, updated_at = now_iso() WHERE id = ? AND status = ?', [to, id, s.status]);
       if (!claimed.rowCount) return;
@@ -194,7 +204,7 @@ module.exports = (app, { db, perm, access }) => {
       if (s.status === 'Cancelled') return;
       if (s.import_ref) throw unprocessable('This order was brought in from the old order sheet and is kept as history');
       if (!['Confirmed', 'Packing', 'Ready to Dispatch'].includes(s.status)) {
-        throw unprocessable(`This sale is ${s.status}: the books have already left stock. Record returned books under Inventory instead.`);
+        throw unprocessable(`This sale is ${s.status}: the books have already left stock. Use Record a return on the order for books that came back.`);
       }
       const claimed = await t.run(`UPDATE sales SET status = 'Cancelled', cancel_reason = ?, updated_at = now_iso() WHERE id = ? AND status = ?`, [reason, id, s.status]);
       if (!claimed.rowCount) return;

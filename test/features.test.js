@@ -46,7 +46,7 @@ test('roles & access: the Manager cannot reach users, roles or settings', async 
   // and keeps everything else it had
   for (const url of ['/api/sales', '/api/customers', '/api/calls', '/api/inventory/movements', '/api/profit', '/api/dashboard/trends', '/api/users/salespeople']) assert.equal((await M.get(url)).status, 200, url);
   const me = (await M.get('/api/me')).data.user.perms;
-  assert.deepEqual(me, { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', books: 'view', stock: 'view', profit: 'view', reports: 'view', insights: 'view', prices: 'view' });
+  assert.deepEqual(me, { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', books: 'view', stock: 'view', stockcount: 'edit', profit: 'view', reports: 'view', insights: 'view', prices: 'view' });
 });
 
 test('roles & access: the Admin changes the grid, it applies at once, View and Edit are kept apart; Reset to defaults', async () => {
@@ -731,4 +731,101 @@ test('30 Nov 2026: Record a sale is Tele-sales or Exhibition; a call\'s next dat
   const list = ok(await T.post('/api/followups', { name: 'Bought before list', filters: { q: '9700000009' } }));
   const m = (await T.get(`/api/followups/${list.id}`)).data.members[0];
   assert.deepEqual(m.bought, [{ name: 'Maambazham', last_date: '2026-11-16' }]);
+});
+
+test('30 Nov 2026: monthly stock count — a blind count by Dispatch, checked and saved by the Admin', async () => {
+  const kozh = ok(await A.post('/api/books', { sku: 'NM-SC-2', name: 'Kozhunnthu', category: 'Series 1', price: 200, opening_stock: 50 }));
+  const onHand = async id => (await A.get(`/api/books/${id}`)).data.on_hand;
+  let page = (await D.get('/api/stock-counts')).data;
+  assert.equal(page.due, true); assert.equal(page.open, null); assert.equal(page.can_confirm, false);
+  assert.equal((await T.get('/api/stock-counts')).status, 403); // Tele-sales has no Stock count
+  const c = ok(await D.post('/api/stock-counts', {}));
+  assert.equal((await D.post('/api/stock-counts', {})).status, 422); // one open count at a time
+  const sheet = (await D.get(`/api/stock-counts/${c.id}`)).data;
+  assert.ok(sheet.lines.length >= 2 && sheet.lines.every(l => l.expected === undefined && l.on_hand === undefined)); // blind: no app figure
+  assert.ok(!sheet.lines.some(l => l.name.includes('set'))); // single books only
+  const books = (await A.get('/api/books?kind=Book&active=1')).data;
+  // count everything; Kozhunnthu: 47 good + 1 damaged on the shelf (2 missing)
+  for (const b of books) if (b.id !== kozh.id) ok(await D.send('PUT', `/api/stock-counts/${c.id}/lines/${b.id}`, { good: b.on_hand }), 200);
+  assert.equal((await D.post(`/api/stock-counts/${c.id}/send`, {})).status, 400); // Kozhunnthu not counted yet
+  ok(await D.send('PUT', `/api/stock-counts/${c.id}/lines/${kozh.id}`, { good: 40, damaged: 0 }), 200);
+  // stock received after Maambazham was counted is not a difference
+  const maamBefore = await onHand(maam.id);
+  ok(await A.post('/api/inventory/movements', { book_id: maam.id, type: 'Stock received', qty: 10 }));
+  ok(await D.post(`/api/stock-counts/${c.id}/send`, {}), 200);
+  assert.equal((await D.send('PUT', `/api/stock-counts/${c.id}/lines/${kozh.id}`, { good: 1 })).status, 422); // sent: no more typing
+  assert.equal((await D.get(`/api/stock-counts/${c.id}/check`)).status, 403); // only the Admin or a Manager checks
+  let check = (await A.get(`/api/stock-counts/${c.id}/check`)).data;
+  assert.equal(check.lines.find(l => l.book_id === maam.id).diff, 0);
+  assert.equal(check.lines.find(l => l.book_id === kozh.id).diff, -10);
+  // send Kozhunnthu back for a recount; Dispatch counts 47 good and 1 damaged
+  ok(await A.post(`/api/stock-counts/${c.id}/recount`, { book_ids: [kozh.id] }), 200);
+  const again = (await D.get(`/api/stock-counts/${c.id}`)).data.lines.find(l => l.book_id === kozh.id);
+  assert.equal(again.good, null); assert.equal(again.recount, true);
+  ok(await D.send('PUT', `/api/stock-counts/${c.id}/lines/${kozh.id}`, { good: 47, damaged: 1 }), 200);
+  ok(await D.post(`/api/stock-counts/${c.id}/send`, {}), 200);
+  check = (await M.get(`/api/stock-counts/${c.id}/check`)).data;
+  const k = check.lines.find(l => l.book_id === kozh.id);
+  assert.equal(k.diff, -2); assert.equal(k.damaged, 1);
+  ok(await M.post(`/api/stock-counts/${c.id}/confirm`, { note: 'Two copies may be in a parcel' }), 200);
+  assert.equal(await onHand(kozh.id), 47); // 50 − 2 missing − 1 damaged
+  assert.equal(await onHand(maam.id), maamBefore + 10);
+  page = (await D.get('/api/stock-counts')).data;
+  assert.equal(page.due, false); assert.equal(page.open, null);
+  assert.equal(page.past[0].missing, -2); assert.equal(page.past[0].damaged, 1); assert.equal(page.past[0].note, 'Two copies may be in a parcel');
+  const moves = (await A.get(`/api/inventory/movements?book_id=${kozh.id}`)).data.rows;
+  assert.ok(moves.some(m => m.type === 'Stock adjustment' && m.qty === 2 && /Stock count/.test(m.note)));
+  assert.ok(moves.some(m => m.type === 'Damaged stock' && m.qty === 1));
+  // a new count can be started and cancelled by the Admin; Dispatch cannot cancel
+  const c2 = ok(await D.post('/api/stock-counts', {}));
+  assert.equal((await D.post(`/api/stock-counts/${c2.id}/cancel`, {})).status, 403);
+  ok(await A.post(`/api/stock-counts/${c2.id}/cancel`, {}), 200);
+});
+
+test('30 Nov 2026: returns with refunds — Dispatch records what came back, the Admin or a Manager pays it back', async () => {
+  const kozh = (await A.get('/api/books?kind=Book&active=1')).data.find(b => b.sku === 'NM-SC-2');
+  const onHand = async id => (await A.get(`/api/books/${id}`)).data.on_hand;
+  const s0 = ok(await T.post('/api/sales', { customer_name: 'Return Person', customer_phone: '9700000077', address: 'House 7', state: 'Kerala', location: 'Kollam', pin: '691007',
+    items: [{ book_id: maam.id, qty: 2 }, { book_id: kozh.id, qty: 1 }], payment_method: 'UPI' }));
+  if (s0.amount_received < s0.total_amount) ok(await T.post(`/api/sales/${s0.id}/payments`, { amount: s0.total_amount - s0.amount_received, method: 'UPI' }));
+  const iMaam = s0.items.find(i => i.book_id === maam.id); const iKozh = s0.items.find(i => i.book_id === kozh.id);
+  const ret = b => D.post(`/api/sales/${s0.id}/returns`, { received_on: '2026-11-16', reason: 'Customer returned', ...b });
+  assert.equal((await ret({ items: [{ item_id: iMaam.id, qty: 1 }] })).status, 422); // not dispatched yet: cancel instead
+  ok(await D.post(`/api/sales/${s0.id}/status`, { status: 'Dispatched' }), 200);
+  const m0 = await onHand(maam.id); const k0 = await onHand(kozh.id);
+  assert.equal((await ret({ items: [{ item_id: iMaam.id, qty: 3 }] })).status, 400); // only 2 were sent
+  assert.equal((await T.post(`/api/sales/${s0.id}/returns`, { received_on: '2026-11-16', reason: 'Customer returned', items: [{ item_id: iMaam.id, qty: 1 }] })).status, 403);
+  const r = ok(await ret({ items: [{ item_id: iMaam.id, qty: 1 }, { item_id: iKozh.id, qty: 1, damaged: 1 }] }));
+  assert.equal(r.amount, iMaam.unit_price + iKozh.unit_price); assert.equal(r.refund_due, r.amount); // books only; charges kept
+  assert.equal(await onHand(maam.id), m0 + 1); assert.equal(await onHand(kozh.id), k0); // the damaged copy is written off
+  let s = (await A.get(`/api/sales/${s0.id}`)).data;
+  assert.equal(s.returned_amount, r.amount); assert.equal(s.balance, 0); assert.equal(s.items.find(i => i.id === iMaam.id).returned, 1);
+  // only the Admin or a Manager confirms the refund
+  assert.equal((await D.post(`/api/returns/${r.return_id}/refund`, { amount: r.refund_due, method: 'UPI' })).status, 403);
+  assert.ok((await A.get('/api/refunds/waiting')).data.some(w => w.id === r.return_id));
+  assert.ok((await A.get('/api/sales?payment_status=refund')).data.rows.some(x => x.id === s0.id));
+  const coll0 = (await A.get('/api/dashboard')).data.metrics.collected_month;
+  assert.equal((await A.post(`/api/returns/${r.return_id}/refund`, { amount: s.amount_received + 1, method: 'UPI' })).status, 400);
+  ok(await A.post(`/api/returns/${r.return_id}/refund`, { amount: r.refund_due, method: 'UPI', reference: 'UPI-1' }));
+  s = (await A.get(`/api/sales/${s0.id}`)).data;
+  assert.equal(s.refunded_amount, r.refund_due); assert.equal(s.balance, 0); assert.equal(s.payment_status, 'Paid');
+  assert.equal(s.returns[0].refund_status, 'Refunded'); assert.equal(s.refunds.length, 1);
+  assert.equal((await A.get('/api/dashboard')).data.metrics.collected_month, Number(coll0) - r.refund_due); // refunds go out of collections
+  // the Admin removes the refund (with a reason): the return waits again; a Manager closes it with no refund
+  assert.equal((await M.send('DELETE', `/api/refunds/${s.refunds[0].id}`, { reason: 'x' })).status, 403);
+  ok(await A.send('DELETE', `/api/refunds/${s.refunds[0].id}`, { reason: 'Recorded on the wrong order' }), 200);
+  assert.equal((await A.get(`/api/sales/${s0.id}`)).data.returns[0].refund_status, 'Waiting');
+  assert.equal((await M.post(`/api/returns/${r.return_id}/no-refund`, {})).status, 400); // needs a note
+  ok(await M.post(`/api/returns/${r.return_id}/no-refund`, { note: 'Customer took Kuttivayana 2 instead' }), 200);
+  assert.equal((await A.get(`/api/sales/${s0.id}`)).data.returns[0].refund_status, 'No refund');
+  // books on an order with returns cannot be changed any more
+  assert.equal((await A.send('PATCH', `/api/sales/${s0.id}`, { reason: 'x', items: [{ book_id: maam.id, qty: 1 }] })).status, 422);
+  // a COD parcel that never reached the customer: everything back with the charges, nothing to refund, nothing owed
+  const cod = ok(await T.post('/api/sales', { customer_name: 'Away Person', customer_phone: '9700000078', address: 'House 8', state: 'Kerala', location: 'Kollam', pin: '691008',
+    items: [{ book_id: maam.id, qty: 1 }], payment_method: 'COD', delivery_charge: 40, cod_charge: 10 }));
+  ok(await D.post(`/api/sales/${cod.id}/status`, { status: 'Dispatched' }), 200);
+  const rc = ok(await D.post(`/api/sales/${cod.id}/returns`, { received_on: '2026-11-16', reason: 'Not delivered — came back from the courier', charges: true, items: [{ item_id: cod.items[0].id, qty: 1 }] }));
+  assert.equal(rc.amount, cod.total_amount); assert.equal(rc.refund_due, 0);
+  const c2 = (await A.get(`/api/sales/${cod.id}`)).data;
+  assert.equal(c2.balance, 0); assert.equal(c2.returns[0].refund_status, 'No refund');
 });

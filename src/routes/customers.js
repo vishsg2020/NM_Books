@@ -23,7 +23,7 @@ const STATS = `
   (SELECT MAX(s.sale_date) FROM sales s WHERE s.customer_id = c.id AND s.status <> 'Cancelled') AS last_purchase_date,
   (SELECT COUNT(*) FROM sales s WHERE s.customer_id = c.id AND s.status <> 'Cancelled') AS total_orders,
   (SELECT COALESCE(SUM(s.total_amount),0) FROM sales s WHERE s.customer_id = c.id AND s.status <> 'Cancelled') AS total_purchase_amount,
-  (SELECT COALESCE(SUM(s.total_amount - s.amount_received),0) FROM sales s WHERE s.customer_id = c.id AND s.status <> 'Cancelled') AS outstanding_amount,
+  (SELECT COALESCE(SUM(GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0)),0) FROM sales s WHERE s.customer_id = c.id AND s.status <> 'Cancelled') AS outstanding_amount,
   (SELECT MAX(s.total_amount) FROM sales s WHERE s.customer_id = c.id AND s.status <> 'Cancelled') AS largest_order`;
 
 // Where a customer came from (customers.source).
@@ -321,7 +321,7 @@ module.exports = (app, { db, perm, requireAdmin, access }) => {
     if (!c) throw notFound('Customer');
     await assertOwnCustomer(req.user, c.id);
     const sales = await db.all(`SELECT s.id, s.sale_no, s.sale_date, s.channel, s.status, s.total_amount, s.amount_received,
-        (s.total_amount - s.amount_received) AS balance, s.payment_status, s.due_date, u.name AS salesperson_name
+        GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0) AS balance, s.returned_amount, s.refunded_amount, s.payment_status, s.due_date, u.name AS salesperson_name
       FROM sales s JOIN users u ON u.id = s.salesperson_id WHERE s.customer_id = ? ORDER BY s.sale_date DESC, s.id DESC`, [c.id]);
     const items = await db.all(`SELECT i.sale_id, i.qty, i.unit_price, i.line_total, b.name AS book_name, b.sku
       FROM sale_items i JOIN books b ON b.id = i.book_id JOIN sales s ON s.id = i.sale_id WHERE s.customer_id = ? ORDER BY i.id`, [c.id]);

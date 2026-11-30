@@ -19,8 +19,8 @@ module.exports = (app, { db, perm }) => {
     if (q.book_id) { where.push('EXISTS (SELECT 1 FROM sale_items x WHERE x.sale_id = s.id AND x.book_id = @book)'); p.book = idParam(q.book_id); }
     const w = 'WHERE ' + where.join(' AND ');
 
-    const totals = await db.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(s.total_amount),0) AS amount, COALESCE(SUM(s.amount_received),0) AS received,
-        COALESCE(SUM(s.total_amount - s.amount_received),0) AS outstanding, COUNT(DISTINCT s.customer_id) AS customers,
+    const totals = await db.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(s.total_amount),0) AS amount, COALESCE(SUM(s.amount_received - s.refunded_amount),0) AS received,
+        COALESCE(SUM(GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0)),0) AS outstanding, COUNT(DISTINCT s.customer_id) AS customers,
         MIN(s.sale_date) AS first_date, MAX(s.sale_date) AS last_date,
         COALESCE((SELECT SUM(i.qty) FROM sale_items i JOIN sales s ON s.id = i.sale_id ${w}),0) AS lines
       FROM sales s ${w}`, p);

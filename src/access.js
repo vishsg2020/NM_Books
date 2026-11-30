@@ -19,13 +19,14 @@ const LEVELS = ['none', 'view', 'edit'];
 const AREAS = [
   { key: 'dashboard', name: 'Dashboard', note: 'figures for each role', own: ['telesales', 'online', 'onsite'] },
   { key: 'sales', name: 'Sales & payments', note: 'record a sale, payments, cancel', own: ['telesales', 'online', 'onsite', 'dispatch'] },
-  { key: 'dispatch', name: 'Dispatch', note: 'order status (packing → delivered), daily dispatch report' },
+  { key: 'dispatch', name: 'Dispatch', note: 'order status (packing → delivered), returns, daily dispatch report' },
   { key: 'delivery', name: 'Delivery check', note: 'call customers after dispatch: did the books arrive, are they happy' },
   { key: 'customers', name: 'Customers', note: 'list, edit, Update needed' },
   { key: 'webimport', name: 'Website orders', note: 'monthly website file upload' },
   { key: 'calls', name: 'Calls', note: 'calls, follow-ups, tele-sales report' },
   { key: 'books', name: 'Book Master', note: 'books, sets, prices, discount groups' },
-  { key: 'stock', name: 'Stock', note: 'stock movements, opening stock' },
+  { key: 'stock', name: 'Stock', note: 'stock movements' },
+  { key: 'stockcount', name: 'Stock count', note: 'the monthly shelf count; only the Admin or a Manager confirms it' },
   { key: 'profit', name: 'Costs & profit', note: 'costs per book, profit (hidden from the menu now)' },
   { key: 'reports', name: 'Reports', note: 'dashboard trends, tele-sales report, dispatch report — to read' },
   { key: 'insights', name: 'Insights', note: 'where, when and how customers buy; best time to call' },
@@ -34,11 +35,11 @@ const AREAS = [
 // Today's access (before roles could be changed), plus the Report Viewer; Insights (27 Nov 2026) for Manager, Tele-sales
 // and Report Viewer; Delivery check (27 Nov 2026) for Manager and Dispatch, Report Viewer to read. Admin always has everything.
 const DEFAULTS = {
-  manager: { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', books: 'view', stock: 'view', profit: 'view', reports: 'view', insights: 'view', prices: 'view' },
+  manager: { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', books: 'view', stock: 'view', stockcount: 'edit', profit: 'view', reports: 'view', insights: 'view', prices: 'view' },
   telesales: { dashboard: 'view', sales: 'edit', customers: 'edit', calls: 'edit', books: 'view', insights: 'view', prices: 'view' },
   online: { dashboard: 'view', sales: 'edit', customers: 'edit', webimport: 'edit', books: 'view', prices: 'view' },
   onsite: { dashboard: 'view', sales: 'edit', customers: 'edit', books: 'view', prices: 'view' },
-  dispatch: { dashboard: 'view', sales: 'view', dispatch: 'edit', delivery: 'edit', books: 'view' },
+  dispatch: { dashboard: 'view', sales: 'view', dispatch: 'edit', delivery: 'edit', books: 'view', stockcount: 'edit' },
   viewer: { dashboard: 'view', reports: 'view', insights: 'view', prices: 'view', delivery: 'view' },
 };
 const EDITABLE = ['manager', 'telesales', 'online', 'onsite', 'dispatch', 'viewer'];

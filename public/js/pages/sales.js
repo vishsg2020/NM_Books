@@ -10,6 +10,9 @@ const payMethods = () => state.lists.payment_methods.filter(m => m !== 'COD'); /
 const sellers = () => canEdit('sales') && state.me.role !== 'dispatch';
 // Record a sale: Tele-sales and Exhibition. Online orders come in with the monthly uploads (30 Nov 2026), so the Online role has no form.
 const recorders = () => sellers() && state.me.role !== 'online';
+// Returns and refunds (30 Nov 2026): Dispatch records what came back; the Admin or a Manager confirms the refund.
+const confirmer = () => ['admin', 'manager'].includes(state.me.role) && canEdit('sales');
+const RETURNABLE = ['Dispatched', 'Delivered', 'Completed'];
 
 export async function renderList(page, { query }) {
   const wideRole = wide(); const dispatch = can('dispatch');
@@ -20,7 +23,7 @@ export async function renderList(page, { query }) {
       <div class="field grow"><label for="sf-q">Search</label><input id="sf-q" name="q" type="search" placeholder="Customer, phone, sale or order number" value="${query.q}"></div>
       ${raw(wideRole || dispatch ? `<div class="field"><label for="sf-ch">Channel</label><select id="sf-ch" name="channel">${options(['Tele-sales', 'Online', 'Onsite'], query.channel, 'All channels')}</select></div>` : '')}
       <div class="field"><label for="sf-st">Status</label><select id="sf-st" name="status">${raw(options([['open', 'Not yet dispatched'], ...STATUSES.filter(s => !(dispatch && s === 'Completed')).map(s => [s, s])], query.status, 'All except cancelled'))}</select></div>
-      <div class="field"><label for="sf-ps">Payment</label><select id="sf-ps" name="payment_status">${raw(options([['outstanding', 'Has a balance'], ['overdue', 'Overdue'], 'Paid', 'Partially Paid', 'Unpaid', 'COD'], query.payment_status, 'All'))}</select></div>
+      <div class="field"><label for="sf-ps">Payment</label><select id="sf-ps" name="payment_status">${raw(options([['outstanding', 'Has a balance'], ['overdue', 'Overdue'], 'Paid', 'Partially Paid', 'Unpaid', 'COD', ['returned', 'Books came back'], ...(confirmer() ? [['refund', 'Refund to confirm']] : [])], query.payment_status, 'All'))}</select></div>
       ${raw(wideRole ? `<div class="field"><label for="sf-sp">Sales person</label><select id="sf-sp" name="salesperson">${options(state.people.map(p => [p.id, p.name + (p.active ? '' : ' (inactive)')]), query.salesperson, 'Everyone')}</select></div>` : '')}
       <div class="field"><label for="sf-b">Book</label><select id="sf-b" name="book_id">${raw(options(state.books.map(b => [b.id, b.name]), query.book_id, 'All books'))}</select></div>
       <div class="field"><label for="sf-f">From</label><input id="sf-f" name="date_from" type="date" value="${query.date_from}"></div>
@@ -39,7 +42,7 @@ export async function renderList(page, { query }) {
       { label: 'Customer', cell: s => `${esc(s.customer_name)}<span class="sub">${esc(s.customer_phone || s.platform_order_id || '')}</span>` },
       { label: 'Books', cell: s => `${esc(s.books)}` },
       { label: 'Amount', cls: 'num', cell: s => `${esc(inr(s.total_amount))}${s.balance > 0 && s.status !== 'Cancelled' ? `<span class="sub${s.due_date && s.due_date < todayLocal() ? ' due' : ''}">${esc(inr(s.balance))} due</span>` : ''}` },
-      { label: 'Payment', cell: s => pill(s.payment_status).__raw },
+      { label: 'Payment', cell: s => pill(s.payment_status).__raw + (s.returned_amount > 0 ? ' ' + pill(s.refunded_amount > 0 ? 'Refunded' : 'Returned', 'blue').__raw : '') },
       { label: 'Status', cell: s => pill(s.status).__raw },
       { label: 'Channel', cell: s => `${esc(s.channel)}${s.platform ? ' · ' + esc(s.platform) : ''}<span class="sub">${esc(s.salesperson_name)}</span>` },
     ], r.rows, { empty: any ? 'No sales match these filters' : 'No sales yet', emptyHint: any ? 'Clear the filters to see everything.' : (recorders() ? 'Record the first sale to see it here.' : 'Orders appear here once the sales teams record them.') });
@@ -76,6 +79,8 @@ export async function openSale(id, after = () => {}, opts = {}) {
   const overdue = s.balance > 0 && s.due_date && s.due_date < todayLocal() && s.status !== 'Cancelled';
   const refresh = () => { after(); openSale(id, after); };
   const post = s.channel !== 'Onsite' && !s.imported;
+  const waiting = (s.returns || []).filter(r => r.refund_status === 'Waiting');
+  const canReturn = !s.imported && canEdit('dispatch') && RETURNABLE.includes(s.status) && s.items.some(i => i.qty > (i.returned || 0));
   const shipEdit = post && canEdit('dispatch') && s.status !== 'Cancelled' && FLOW.indexOf(s.status) < FLOW.indexOf('Delivered') && FLOW.includes(s.status);
   drawer({
     wide: true,
@@ -90,7 +95,10 @@ export async function openSale(id, after = () => {}, opts = {}) {
         ${canPay ? '<button class="btn" type="button" id="pay-btn">Record payment</button>' : ''}
         ${isAdmin() && s.status !== 'Cancelled' ? '<button class="btn" type="button" id="edit-btn">Edit sale</button>' : ''}
         ${sellers() && open ? '<button class="btn danger" type="button" id="cancel-btn">Cancel order</button>' : ''}
+        ${canReturn ? '<button class="btn" type="button" id="ret-btn">Record a return</button>' : ''}
       </div>
+      ${waiting.length && confirmer() ? waiting.map(w => `<div class="notice warn"><b>Refund to confirm: ${esc(inr(w.refund_due))}</b> · books came back on ${esc(fmtDate(w.received_on))}. <button class="btn small primary" type="button" data-refund="${w.id}">Refund</button> <button class="btn small" type="button" data-norefund="${w.id}">No refund</button></div>`).join('') : ''}
+      ${waiting.length && !confirmer() ? `<div class="notice info">Books came back; a refund of ${esc(inr(waiting.reduce((a, w) => a + w.refund_due, 0)))} waits for the Admin or a Manager.</div>` : ''}
       <div class="btn-row">
         <a class="btn small" href="/print.html?bill=${s.id}" target="_blank" rel="noopener">Print bill</a>
         ${post && canView('dispatch') ? `<a class="btn small" href="/print.html?labels=${s.id}" target="_blank" rel="noopener">Print label</a>` : ''}
@@ -122,7 +130,7 @@ export async function openSale(id, after = () => {}, opts = {}) {
       <h3>Books</h3>
       ${table([
         { label: 'Book', cell: i => `${esc(i.book_name)}<span class="sub">${esc(i.sku)}</span>` },
-        { label: 'Qty', cls: 'num', cell: i => String(i.qty) },
+        { label: 'Qty', cls: 'num', cell: i => String(i.qty) + (i.returned ? `<span class="sub">${i.returned} came back</span>` : '') },
         { label: 'Unit price', cls: 'num', cell: i => esc(inr(i.unit_price)) },
         { label: 'Total', cls: 'num', cell: i => esc(inr(i.line_total)) },
       ], s.items)}
@@ -130,6 +138,8 @@ export async function openSale(id, after = () => {}, opts = {}) {
         ${s.delivery_charge || s.cod_charge ? `<dt>Books</dt><dd>${esc(inr(s.total_amount - s.delivery_charge - s.cod_charge))}</dd>${s.delivery_charge ? `<dt>Delivery charge</dt><dd>${esc(inr(s.delivery_charge))}</dd>` : ''}${s.cod_charge ? `<dt>COD charge</dt><dd>${esc(inr(s.cod_charge))}</dd>` : ''}` : ''}
         <dt>Total amount</dt><dd class="big">${esc(inr(s.total_amount))}</dd>
         <dt>Amount received</dt><dd>${esc(inr(s.amount_received))}</dd>
+        ${s.returned_amount ? `<dt>Books that came back</dt><dd>−${esc(inr(s.returned_amount))}</dd>` : ''}
+        ${s.refunded_amount ? `<dt>Refunded</dt><dd>−${esc(inr(s.refunded_amount))}</dd><dt>Net received</dt><dd>${esc(inr(s.amount_received - s.refunded_amount))}</dd>` : ''}
         <dt>Balance${s.due_date ? ` · due ${esc(fmtDate(s.due_date))}` : ''}</dt><dd class="${s.balance > 0 ? 'due' : ''}">${esc(inr(s.balance))}</dd>
         ${s.payment_method ? `<dt>Payment method</dt><dd>${esc(s.payment_method)}</dd>` : ''}
       </dl>
@@ -141,6 +151,20 @@ export async function openSale(id, after = () => {}, opts = {}) {
         { label: 'Recorded by', cell: p => esc(p.user_name) },
         ...(isAdmin() ? [{ label: 'Actions', cls: 'cell-actions', cell: p => `<button class="btn small" type="button" data-pay-edit="${p.id}">Edit</button><button class="btn small danger" type="button" data-pay-del="${p.id}">Remove</button>` }] : []),
       ], s.payments, { empty: 'No payments recorded yet' })}
+      ${(s.returns || []).length ? `<h3 class="section-gap">Returns</h3>${table([
+        { label: 'Came back', cell: r => `${esc(fmtDate(r.received_on))}<span class="sub">${esc(r.user_name)}</span>` },
+        { label: 'Books', cell: r => r.items.map(i => `${esc(i.book_name)} × ${i.qty}${i.damaged ? ` <span class="muted">(${i.damaged} damaged)</span>` : ''}`).join('<br>') },
+        { label: 'Why', cell: r => `${esc(r.reason)}${r.note ? `<span class="sub">${esc(r.note)}</span>` : ''}` },
+        { label: 'Value', cls: 'num', cell: r => esc(inr(r.amount)) + (r.charges ? '<span class="sub">with charges</span>' : '') },
+        { label: 'Refund', cell: r => (r.refund_status === 'Waiting' ? pill('Waiting', 'amber').__raw : r.refund_status === 'Refunded' ? pill('Refunded', 'green').__raw : `<span class="muted">No refund</span>${r.closed_note ? `<span class="sub">${esc(r.closed_note)}</span>` : ''}`) },
+      ], s.returns)}` : ''}
+      ${(s.refunds || []).length ? `<h3 class="section-gap">Refunds</h3>${table([
+        { label: 'Date', cell: f => esc(fmtDate(f.refunded_on)) },
+        { label: 'Paid back by', cell: f => `${esc(f.method)}${f.reference ? `<span class="sub">${esc(f.reference)}</span>` : ''}${f.note ? `<span class="sub">${esc(f.note)}</span>` : ''}` },
+        { label: 'Amount', cls: 'num', cell: f => esc(inr(f.amount)) },
+        { label: 'Recorded by', cell: f => esc(f.user_name) },
+        ...(isAdmin() ? [{ label: 'Actions', cls: 'cell-actions', cell: f => `<button class="btn small danger" type="button" data-ref-del="${f.id}">Remove</button>` }] : []),
+      ], s.refunds)}` : ''}
       <h3 class="section-gap">Stock</h3>
       <ul class="timeline">${s.stock.map(m => `<li><strong>${esc(m.type)}</strong> · ${esc(m.book_name)} × ${m.qty}<div class="muted">${esc(fmtStamp(m.at))}${m.user_name ? ' · ' + esc(m.user_name) : ''}</div></li>`).join('')}</ul>
       <h3 class="section-gap">History</h3>
@@ -165,6 +189,17 @@ export async function openSale(id, after = () => {}, opts = {}) {
           run: reason => api('DELETE', `/api/payments/${p.id}`, { reason }), then: () => { toast('Payment removed'); refresh(); } });
       }));
       d.querySelector('#cancel-btn')?.addEventListener('click', () => cancelForm(s, after, () => openSale(id, after)));
+      d.querySelector('#ret-btn')?.addEventListener('click', () => returnForm(s, refresh, () => openSale(id, after)));
+      d.querySelectorAll('[data-refund]').forEach(b => b.addEventListener('click', () => refundForm(s, s.returns.find(x => String(x.id) === b.dataset.refund), refresh, () => openSale(id, after))));
+      d.querySelectorAll('[data-norefund]').forEach(b => b.addEventListener('click', () => {
+        reasonBox({ title: 'Close without a refund?', message: 'For example: the customer took another book instead, or the money was given back outside the app before.', confirmLabel: 'No refund', back: () => openSale(id, after),
+          run: note => api('POST', `/api/returns/${b.dataset.norefund}/no-refund`, { note }), then: () => { toast('Closed without a refund'); refresh(); } });
+      }));
+      d.querySelectorAll('[data-ref-del]').forEach(b => b.addEventListener('click', () => {
+        const f = s.refunds.find(x => String(x.id) === b.dataset.refDel);
+        reasonBox({ title: `Remove the ${inr(f.amount)} refund?`, message: 'Its return waits for a refund again.', confirmLabel: 'Remove refund', danger: true, back: () => openSale(id, after),
+          run: reason => api('DELETE', `/api/refunds/${f.id}`, { reason }), then: () => { toast('Refund removed'); refresh(); } });
+      }));
     },
   });
 }
@@ -183,6 +218,78 @@ function paymentForm(slot, s, done) {
   slot.querySelector('#p-x').addEventListener('click', () => { slot.innerHTML = ''; });
   onSubmit(slot.querySelector('#pay-form'), async v => { await api('POST', `/api/sales/${s.id}/payments`, v); toast('Payment recorded'); done(); });
   slot.querySelector('#p-amt').focus();
+}
+
+/** Dispatch: the books that came back on a dispatched or delivered order (30 Nov 2026). */
+async function returnForm(s, done, back) {
+  const reasons = await get('/api/returns/reasons');
+  const left = s.items.filter(i => i.qty > (i.returned || 0));
+  const charges = (s.delivery_charge || 0) + (s.cod_charge || 0);
+  drawer({
+    title: `Record a return · ${s.sale_no}`,
+    wide: true,
+    body: html`<form id="r-form" novalidate>
+      <p><b>${s.customer_name}</b> · ${[s.customer_phone, s.courier ? `sent by ${s.courier}${s.tracking_no ? ' (' + s.tracking_no + ')' : ''}` : '', `paid ${inr(s.amount_received)}`].filter(Boolean).join(' · ')}</p>
+      <div class="field"><label for="r-on">Date received back *</label><input id="r-on" name="received_on" type="date" max="${todayLocal()}" value="${todayLocal()}" required></div>
+      <div class="ret-head"><span>Book</span><span>Sent</span><span>Came back</span><span>Of these damaged</span></div>
+      ${raw(left.map(i => `<div class="ret-row"><span>${esc(i.book_name)}</span><span>${i.qty - (i.returned || 0)}</span>
+        <input type="number" inputmode="numeric" min="0" max="${i.qty - (i.returned || 0)}" data-item="${i.id}" data-k="qty" value="0" aria-label="Copies of ${esc(i.book_name)} that came back">
+        <input type="number" inputmode="numeric" min="0" max="${i.qty - (i.returned || 0)}" data-item="${i.id}" data-k="damaged" value="0" aria-label="Damaged copies of ${esc(i.book_name)}"></div>`).join(''))}
+      <div class="btn-row top-gap"><button class="btn small" type="button" id="r-all">Everything came back</button></div>
+      <div class="field top-gap"><label for="r-why">Why it came back *</label><select id="r-why" name="reason">${raw(options(reasons, '', 'Select'))}</select></div>
+      ${raw(charges ? `<label class="check"><input type="checkbox" name="charges" id="r-ch"> Give back the delivery and COD charges too (${esc(inr(charges))}): the parcel never reached the customer</label>` : '')}
+      <div class="field"><label for="r-note">Note</label><textarea id="r-note" name="note" maxlength="500"></textarea></div>
+      <div class="notice info" id="r-sum">Type how many copies came back.</div></form>`,
+    foot: `<button class="btn" type="button" id="r-back">Back</button><button class="btn primary" type="submit" form="r-form">Save return</button>`,
+    onMount: d => {
+      const $ = q => d.querySelector(q);
+      $('#r-back').addEventListener('click', back);
+      const read = () => left.map(i => ({ item_id: i.id, qty: Number(d.querySelector(`[data-item="${i.id}"][data-k="qty"]`).value) || 0, damaged: Number(d.querySelector(`[data-item="${i.id}"][data-k="damaged"]`).value) || 0, unit: i.unit_price, name: i.book_name }));
+      const sum = () => {
+        const rows = read().filter(x => x.qty > 0);
+        if (!rows.length) { $('#r-sum').textContent = 'Type how many copies came back.'; return; }
+        const good = rows.reduce((a, x) => a + x.qty - Math.min(x.damaged, x.qty), 0); const bad = rows.reduce((a, x) => a + Math.min(x.damaged, x.qty), 0);
+        const value = rows.reduce((a, x) => a + x.qty * x.unit, 0) + ($('#r-ch')?.checked ? charges : 0);
+        const held = s.amount_received - s.refunded_amount; const kept = s.total_amount - s.returned_amount - value;
+        const refund = Math.max(held - Math.max(kept, 0), 0);
+        $('#r-sum').innerHTML = `On saving: <b>${good}</b> cop${good === 1 ? 'y goes' : 'ies go'} back into stock${bad ? `, <b>${bad}</b> recorded as damaged` : ''}. Value ${esc(inr(value))}. ${refund > 0 ? `A refund of <b>${esc(inr(refund))}</b> will wait for the Admin or a Manager.` : 'No money was paid for these, so there is nothing to refund.'}`;
+      };
+      d.addEventListener('input', sum); d.addEventListener('change', sum);
+      $('#r-why').addEventListener('change', e => { if ($('#r-ch')) $('#r-ch').checked = /Not delivered/.test(e.target.value); sum(); });
+      $('#r-all').addEventListener('click', () => { left.forEach(i => { d.querySelector(`[data-item="${i.id}"][data-k="qty"]`).value = i.qty - (i.returned || 0); }); sum(); });
+      onSubmit($('#r-form'), async v => {
+        const items = read().filter(x => x.qty > 0 || x.damaged > 0).map(({ item_id, qty, damaged }) => ({ item_id, qty, damaged }));
+        if (!items.length) throw new Error('Type how many copies came back');
+        if (!v.reason) throw new Error('Choose why it came back');
+        const r = await api('POST', `/api/sales/${s.id}/returns`, { received_on: v.received_on, reason: v.reason, note: v.note, charges: !!v.charges, items });
+        toast(r.refund_due > 0 ? `Return saved. A refund of ${inr(r.refund_due)} waits for the Admin.` : 'Return saved'); done();
+      });
+    },
+  });
+}
+
+/** Admin or Manager: pay back the money for books that came back. */
+function refundForm(s, r, done, back) {
+  const books = r.items.map(i => `${i.book_name} × ${i.qty}${i.damaged ? ' (damaged)' : ''}`).join(' · ');
+  const held = s.amount_received - s.refunded_amount;
+  drawer({
+    title: `Refund · ${s.sale_no}`,
+    body: html`<form id="rf-form" novalidate>
+      <p>Came back ${fmtDate(r.received_on)}: ${books}. Reason: ${r.reason}.</p>
+      <dl class="totals"><dt>Paid on this order</dt><dd>${inr(s.amount_received)}</dd>${raw(s.refunded_amount ? `<dt>Refunded before</dt><dd>${esc(inr(s.refunded_amount))}</dd>` : '')}
+        <dt>Returned books${r.charges ? ' and charges' : ''}</dt><dd>${inr(r.amount)}</dd><dt>Refund due</dt><dd class="big">${inr(r.refund_due)}</dd></dl>
+      <div class="grid2 top-gap"><div class="field"><label for="rf-a">Refund amount *</label><div class="money"><span>₹</span><input id="rf-a" name="amount" type="number" inputmode="numeric" min="1" max="${held}" value="${r.refund_due}" required></div></div>
+        <div class="field"><label for="rf-m">Paid back by *</label><select id="rf-m" name="method">${raw(options(['UPI', 'Bank Transfer', 'Cash', 'Other'], 'UPI'))}</select></div></div>
+      <div class="grid2"><div class="field"><label for="rf-d">Date *</label><input id="rf-d" name="refunded_on" type="date" max="${todayLocal()}" value="${todayLocal()}"></div>
+        <div class="field"><label for="rf-ref">UPI / bank reference</label><input id="rf-ref" name="reference" maxlength="100"></div></div>
+      <div class="field"><label for="rf-n">Note</label><input id="rf-n" name="note" maxlength="300"></div>
+      <div class="notice info">The order then shows Paid ${inr(s.amount_received)} · Refunded … · Net. Collections count the refund on its date.</div></form>`,
+    foot: `<button class="btn" type="button" id="rf-back">Not now</button><button class="btn primary" type="submit" form="rf-form">Save refund</button>`,
+    onMount: d => {
+      d.querySelector('#rf-back').addEventListener('click', back);
+      onSubmit(d.querySelector('#rf-form'), async v => { await api('POST', `/api/returns/${r.id}/refund`, v); toast('Refund saved'); done(); });
+    },
+  });
 }
 
 function cancelForm(s, after, back) {

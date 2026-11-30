@@ -69,7 +69,21 @@ function bill(s, ship, msg) {
 async function main() {
   const st = await get('/api/settings/lists');
   const ship = st.shipping; const msg = st.messages;
-  if (q.get('bill')) {
+  if (q.get('count')) { // a blank stock count sheet (30 Nov 2026): book, good, damaged — filled in by hand, typed in later
+    const c = await get(`/api/stock-counts/${encodeURIComponent(q.get('count'))}`);
+    document.title = `Stock count ${c.month} · Nalla Malayalam`;
+    document.getElementById('pr-title').textContent = `Stock count sheet · ${c.month}`;
+    let group = null; let rows = '';
+    for (const l of c.lines) {
+      if ((l.category || 'Other books') !== group) { group = l.category || 'Other books'; rows += `<tr class="grp"><td colspan="4">${esc(group)}</td></tr>`; }
+      rows += `<tr><td>${esc(l.name)}</td><td></td><td></td><td></td></tr>`;
+    }
+    out.className = 'countsheet';
+    out.innerHTML = `<h1>Stock count · ${esc(c.month)}</h1>
+      <p>Count every copy not yet handed to the courier, packed parcels too${c.waiting.orders ? ` (${c.waiting.orders} orders, ${c.waiting.copies} copies, waiting to go when this was printed)` : ''}. Damaged copies go in their own column.</p>
+      <p>Counted by: ____________________ &nbsp; Date: ____________</p>
+      <table><thead><tr><th>Book</th><th>Good</th><th>Damaged</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table>`;
+  } else if (q.get('bill')) {
     const s = await get(`/api/sales/${encodeURIComponent(q.get('bill'))}`);
     document.title = `Bill ${s.sale_no} · Nalla Malayalam`;
     document.getElementById('pr-title').textContent = `Bill ${s.sale_no}`;

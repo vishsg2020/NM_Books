@@ -9,6 +9,7 @@ import * as dispatch from './pages/dispatch.js';
 import * as webimport from './pages/webimport.js';
 import * as books from './pages/books.js';
 import * as inventory from './pages/inventory.js';
+import * as stockcount from './pages/stockcount.js';
 import * as users from './pages/users.js';
 import * as followups from './pages/followups.js';
 import * as insights from './pages/insights.js';
@@ -39,6 +40,7 @@ const NAV = [
   { group: 'Books', items: [
     { path: 'books', label: 'Book Master', area: 'books' },
     { path: 'inventory', label: 'Stock movements', area: 'stock' },
+    { path: 'stockcount', label: 'Stock count', area: 'stockcount' },
     // Costs & profit is hidden for now; the page still works at #/profit.
   ] },
   { group: 'Manage', items: [
@@ -52,7 +54,7 @@ const PAGE_AREA = {
   dashboard: { area: 'dashboard' }, sales: { area: 'sales', edits: true }, customers: { area: 'customers', edits: true }, customer: { area: 'customers', edits: true }, followups: { area: 'customers', edits: true }, insights: { area: 'insights' }, prices: { area: 'prices' }, delivery: { area: 'delivery', edits: true },
   dispatch: { area: ['dispatch', 'reports'], edits: 'dispatch' }, webimport: { area: 'webimport', edits: true }, calls: { area: 'calls', edits: true },
   callreport: { area: ['calls', 'reports'] }, books: { area: 'books', edits: true },
-  inventory: { area: 'stock', edits: true }, profit: { area: 'profit', edits: true }, settings: { admin: true }, users: { admin: true },
+  inventory: { area: 'stock', edits: true }, stockcount: { area: 'stockcount', edits: true }, profit: { area: 'profit', edits: true }, settings: { admin: true }, users: { admin: true },
 };
 
 const ROUTES = {
@@ -72,6 +74,7 @@ const ROUTES = {
   callreport: calls.renderReport,
   books: books.render,
   inventory: inventory.render,
+  stockcount: stockcount.render,
   users: () => { location.replace('#/settings?tab=users'); }, // Users now lives in Settings
   account: users.renderAccount,
 };

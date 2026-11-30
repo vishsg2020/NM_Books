@@ -24,9 +24,16 @@ export async function render(page) {
   // Monthly reminder: the website's orders are due for upload until someone uploads them this month.
   const due = canEdit('webimport') ? await get('/api/imports/website').catch(() => null) : null;
   const reminder = due && due.due ? `<div class="notice warn"><strong>Monthly reminder.</strong> Download the ${esc(due.month)} orders from the website and upload them here. Orders already in the app are ignored. <a href="#/webimport">Upload website orders</a></div>` : '';
+  // Monthly stock count (30 Nov 2026): from the 1st until this month's count is saved; refunds waiting for the Admin or a Manager.
+  const sc = canEdit('stockcount') ? await get('/api/stock-counts').catch(() => null) : null;
+  const scNote = !sc ? '' : sc.open && sc.open.status === 'Checking' && sc.can_confirm
+    ? `<div class="notice warn"><strong>The ${esc(sc.open.month)} stock count is waiting for you.</strong> Check the differences and save them. <a href="#/stockcount">Stock count</a></div>`
+    : sc.due ? `<div class="notice warn"><strong>The ${esc(sc.month)} stock count is due.</strong> ${sc.open ? 'It has been started.' : 'Count every book on the shelf.'} <a href="#/stockcount">${sc.open ? 'Continue the count' : 'Start the count'}</a></div>` : '';
+  const rf = ['admin', 'manager'].includes(state.me.role) && canEdit('sales') ? await get('/api/refunds/waiting').catch(() => []) : [];
+  const rfNote = rf.length ? `<div class="notice warn"><strong>${rf.length} refund${rf.length === 1 ? '' : 's'} to confirm.</strong> Books came back on orders that were paid. <a href="#/sales?payment_status=refund">See them</a></div>` : '';
   const m = d.metrics; const month = fmtMonth(d.month); const m1 = `${d.month}-01`;
   const head = `<div class="page-head"><div><h1>Good to see you, ${esc(state.me.name.split(' ')[0])}</h1><div class="sub">${esc(fmtDate(d.today))}</div></div>
-    ${canEdit('sales') && !['dispatch', 'online'].includes(state.me.role) ? '<div class="actions"><a class="btn primary" href="#/sales?new=1">Record a sale</a></div>' : ''}</div>` + reminder;
+    ${canEdit('sales') && !['dispatch', 'online'].includes(state.me.role) ? '<div class="actions"><a class="btn primary" href="#/sales?new=1">Record a sale</a></div>' : ''}</div>` + reminder + scNote + rfNote;
   const dispatchGroup = () => group('Orders to dispatch', [
     metric('Awaiting packing', m.awaiting_packing, '#/sales?status=Confirmed', m.awaiting_packing ? 'attention' : ''),
     metric('Packing', m.packing, '#/sales?status=Packing'),

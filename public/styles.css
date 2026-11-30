@@ -813,3 +813,26 @@ fieldset.wa-kinds { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; displ
 .bought { margin: 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.35; }
 .bought li + li { margin-top: 2px; }
 .bought .muted { white-space: nowrap; }
+
+/* Stock count (30 Nov 2026) */
+.prog { height: 8px; background: var(--line); border-radius: 6px; overflow: hidden; margin: 8px 0 4px; }
+.prog i { display: block; height: 100%; width: 0; background: var(--green); transition: width .2s; }
+.cnt-head, .cnt-row { display: grid; grid-template-columns: 1fr 88px 88px; gap: 8px; align-items: center; }
+.cnt-head { font-size: 12px; color: var(--muted); font-weight: 600; margin-top: 6px; }
+.cnt-row { padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.cnt-row input { width: 100%; font-size: 18px; text-align: center; padding: 8px 4px; }
+.cnt-row .nm b { display: block; }
+.cnt-row .nm span { font-size: 12px; color: var(--muted); }
+.cnt-row.done { background: #F3FAF0; }
+.cnt-row.again { background: var(--turmeric-soft); }
+.cnt-row.again .nm span { color: #5C3E0C; font-weight: 600; }
+.cnt-grp { font-weight: 700; margin: 16px 0 4px; color: var(--muted); font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; }
+.sc-open p { margin: 0 0 6px; }
+.neg { color: #B42318; font-weight: 700; }
+.pos { color: #1E6B12; font-weight: 700; }
+/* Returns and refunds (30 Nov 2026) */
+.ret-head, .ret-row { display: grid; grid-template-columns: 1fr 56px 96px 96px; gap: 8px; align-items: center; }
+.ret-head { font-size: 12px; color: var(--muted); font-weight: 600; }
+.ret-row { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.ret-row input { width: 100%; }
+@media (max-width: 560px) { .ret-head, .ret-row { grid-template-columns: 1fr 44px 70px 70px; } }

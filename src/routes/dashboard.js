@@ -32,14 +32,17 @@ module.exports = (app, { db, perm }) => {
         COUNT(*) FILTER (WHERE sale_date = @day) AS orders_today,
         COALESCE(SUM(total_amount) FILTER (WHERE sale_date LIKE @month),0) AS sales_month,
         COUNT(*) FILTER (WHERE sale_date LIKE @month) AS orders_month,
-        COALESCE(SUM(total_amount - amount_received),0) AS outstanding,
-        COUNT(*) FILTER (WHERE amount_received < total_amount) AS outstanding_orders,
-        COUNT(*) FILTER (WHERE amount_received < total_amount AND due_date < @day) AS overdue_orders
+        COALESCE(SUM(GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0)),0) AS outstanding,
+        COUNT(*) FILTER (WHERE GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0) > 0) AS outstanding_orders,
+        COUNT(*) FILTER (WHERE GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0) > 0 AND due_date < @day) AS overdue_orders
       FROM sales s WHERE s.status <> 'Cancelled' ${w}`, p));
     Object.assign(m, await db.get(`SELECT COALESCE(SUM(i.qty),0) AS books_month FROM sale_items i JOIN sales s ON s.id = i.sale_id
       WHERE s.status <> 'Cancelled' AND s.sale_date LIKE @month ${w}`, p));
     Object.assign(m, await db.get(`SELECT COALESCE(SUM(pm.amount),0) AS collected_month FROM payments pm JOIN sales s ON s.id = pm.sale_id
       WHERE s.status <> 'Cancelled' AND pm.paid_on LIKE @month ${w}`, p));
+    // Refunds are money going out in the month they are paid back (30 Nov 2026).
+    m.refunded_month = Number((await db.get(`SELECT COALESCE(SUM(f.amount),0) AS n FROM refunds f JOIN sales s ON s.id = f.sale_id WHERE f.refunded_on LIKE @month ${w}`, p)).n);
+    m.collected_month = Number(m.collected_month) - m.refunded_month;
     if (!mine) {
       out.channels = await db.all(`SELECT c.channel, COUNT(s.id) AS orders, COALESCE(SUM(s.total_amount),0) AS amount
         FROM (VALUES ('Tele-sales'),('Online'),('Onsite')) c(channel)

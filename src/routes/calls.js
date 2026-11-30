@@ -96,12 +96,16 @@ module.exports = (app, { db, perm }) => {
       FROM calls WHERE followup_date BETWEEN @from AND @to ${who} GROUP BY 1`, p)) Object.assign(row(r.k), { followups_required: r.required, followups_completed: r.completed });
     // Tele-sales orders by this person; cancelled orders are left out.
     const skey = person ? 's.salesperson_id' : SALE_PERIOD[by];
-    for (const r of await db.all(`SELECT ${skey} AS k, COUNT(*) AS orders, COALESCE(SUM(s.total_amount),0) AS sales, COALESCE(SUM(s.total_amount - s.amount_received),0) AS outstanding,
+    for (const r of await db.all(`SELECT ${skey} AS k, COUNT(*) AS orders, COALESCE(SUM(s.total_amount),0) AS sales, COALESCE(SUM(GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0)),0) AS outstanding,
         COALESCE(SUM((SELECT SUM(i.qty) FROM sale_items i WHERE i.sale_id = s.id)),0) AS books
       FROM sales s WHERE s.channel = 'Tele-sales' AND s.status <> 'Cancelled' AND s.sale_date BETWEEN @from AND @to ${whoS} GROUP BY 1`, p)) Object.assign(row(r.k), { orders: r.orders, sales: r.sales, outstanding: r.outstanding, books: r.books });
     const pkey = person ? 's.salesperson_id' : PAY_PERIOD[by];
     for (const r of await db.all(`SELECT ${pkey} AS k, COALESCE(SUM(p.amount),0) AS collected FROM payments p JOIN sales s ON s.id = p.sale_id
       WHERE s.channel = 'Tele-sales' AND s.status <> 'Cancelled' AND p.paid_on BETWEEN @from AND @to ${whoS} GROUP BY 1`, p)) row(r.k).collected = r.collected;
+    // Refunds go out on the day they are paid back (30 Nov 2026).
+    const rkey = person ? 's.salesperson_id' : PAY_PERIOD[by].replace(/p\.paid_on/g, 'f.refunded_on');
+    for (const r of await db.all(`SELECT ${rkey} AS k, COALESCE(SUM(f.amount),0) AS refunded FROM refunds f JOIN sales s ON s.id = f.sale_id
+      WHERE s.channel = 'Tele-sales' AND f.refunded_on BETWEEN @from AND @to ${whoS} GROUP BY 1`, p)) row(r.k).collected -= Number(r.refunded);
     let out = [...rows.values()];
     if (person) {
       const names = Object.fromEntries((await db.all('SELECT id, name FROM users')).map(u => [u.id, u.name]));

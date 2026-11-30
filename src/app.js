@@ -65,6 +65,8 @@ function createApp(db) {
   require('./routes/inventory')(app, ctx);
   require('./routes/customers')(app, ctx);
   require('./routes/sales')(app, ctx);
+  require('./routes/returns')(app, ctx);
+  require('./routes/stockcount')(app, ctx);
   require('./routes/dashboard')(app, ctx);
   require('./routes/trends')(app, ctx);
   require('./routes/calls')(app, ctx);

@@ -19,6 +19,7 @@ module.exports = (app, { db, requireAdmin }) => {
     const sale = await db.get('SELECT * FROM sales WHERE id = ?', [id]);
     if (!sale) throw notFound('Sale');
     if (sale.status === 'Cancelled') throw unprocessable('A cancelled sale cannot be changed');
+    if (sale.returned_amount > 0 && b.items !== undefined) throw unprocessable('Books have come back on this order, so its books cannot be changed any more. Record what else came back as a return.');
     const lists = await getLists(db);
     const oldItems = await db.all('SELECT book_id, qty, unit_price FROM sale_items WHERE sale_id = ? ORDER BY id', [id]);
     const next = { sale_date: sale.sale_date, salesperson_id: sale.salesperson_id, customer_name: sale.customer_name, customer_phone: sale.customer_phone, address: sale.address,
@@ -60,6 +61,7 @@ module.exports = (app, { db, requireAdmin }) => {
     if (next.cod_charge > 0 && next.payment_method !== 'COD') throw bad('A COD charge applies only when the payment method is COD', { field: 'COD charge' });
     const booksTotal = items ? items.reduce((s, i) => s + i.qty * i.unit_price, 0) : sale.total_amount - sale.delivery_charge - sale.cod_charge;
     const total = booksTotal + next.delivery_charge + next.cod_charge;
+    if (total < sale.returned_amount) throw unprocessable('The new total would be less than the books that came back on this order.');
     if (total < sale.amount_received) throw bad(`${inr(sale.amount_received)} has already been received on this sale, more than the new total of ${inr(total)}. Change or remove a payment first.`, { field: 'Books' });
 
     await db.tx(async t => {
@@ -82,7 +84,7 @@ module.exports = (app, { db, requireAdmin }) => {
       await t.run(`UPDATE sales SET sale_date = ?, salesperson_id = ?, customer_id = ?, customer_name = ?, customer_phone = ?, address = ?, payment_method = ?, due_date = ?, remarks = ?, platform_order_id = ?,
           delivery_charge = ?, cod_charge = ?, total_amount = ?, payment_status = ?, updated_at = now_iso() WHERE id = ?`,
       [next.sale_date, next.salesperson_id, customerId, next.customer_name, next.customer_phone, next.address, next.payment_method, next.due_date, next.remarks, next.platform_order_id,
-        next.delivery_charge, next.cod_charge, total, paymentStatus(total, sale.amount_received, next.payment_method), id]);
+        next.delivery_charge, next.cod_charge, total, paymentStatus(total - sale.returned_amount, sale.amount_received - sale.refunded_amount, next.payment_method), id]);
       const was = { ...Object.fromEntries(Object.keys(next).map(k => [k, sale[k]])), total_amount: sale.total_amount };
       const now = { ...next, total_amount: total };
       if (items) {
@@ -97,10 +99,11 @@ module.exports = (app, { db, requireAdmin }) => {
 
   // ── Change or remove a payment ───────────────────────────────────────────
   async function resum(t, saleId) {
-    const s = await t.get('SELECT total_amount, payment_method FROM sales WHERE id = ? FOR UPDATE', [saleId]);
+    const s = await t.get('SELECT total_amount, returned_amount, refunded_amount, payment_method FROM sales WHERE id = ? FOR UPDATE', [saleId]);
     const { got } = await t.get('SELECT COALESCE(SUM(amount),0) AS got FROM payments WHERE sale_id = ?', [saleId]);
     if (got > s.total_amount) throw bad(`That would make the payments ${inr(got)}, more than the sale total of ${inr(s.total_amount)}`, { field: 'Amount' });
-    await t.run('UPDATE sales SET amount_received = ?, payment_status = ?, updated_at = now_iso() WHERE id = ?', [got, paymentStatus(s.total_amount, got, s.payment_method), saleId]);
+    if (got < s.refunded_amount) throw bad(`${inr(s.refunded_amount)} has been refunded on this sale, more than the payments would be. Remove the refund first.`, { field: 'Amount' });
+    await t.run('UPDATE sales SET amount_received = ?, payment_status = ?, updated_at = now_iso() WHERE id = ?', [got, paymentStatus(s.total_amount - s.returned_amount, got - s.refunded_amount, s.payment_method), saleId]);
   }
   app.patch('/api/payments/:id', requireAdmin, async (req, res) => {
     const b = req.body; const before = await db.get('SELECT id, sale_id, amount, method, paid_on, note FROM payments WHERE id = ?', [idParam(req.params.id)]);
