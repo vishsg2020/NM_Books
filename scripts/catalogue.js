@@ -54,6 +54,7 @@ async function ensureCatalogue(t, { update = false } = {}) {
     out[key] = b; return b;
   };
   for (const [key, sku, name, cat, mrp, price, ml, author, url] of BOOKS) await upsert(key, sku, name, cat, mrp, price, 'Book', null, ml, author, url);
+  await t.run(`UPDATE books SET no_stock = true WHERE upper(sku) = 'OTHER' AND NOT no_stock`); // Other titles: any book, not counted in stock
   for (const [key, sku, name, cat, mrp, group, parts, ml, author, url] of PACKS) {
     const p = await upsert(key, sku, name, cat, mrp, mrp, 'Pack', group, ml, author, url);
     if (p.isNew) for (const k of parts) await t.run('INSERT INTO pack_items (pack_id, book_id, qty) VALUES (?,?,1)', [p.id, out[k].id]);

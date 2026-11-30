@@ -12,7 +12,7 @@ const signed = n => (n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0');
 
 export async function render(page) {
   const { query } = parseHash();
-  const books = state.books.filter(b => b.kind !== 'Pack');
+  const books = state.books.filter(b => b.kind !== 'Pack' && !b.no_stock); // Other titles are not counted in stock
   page.innerHTML = html`<div class="page-head"><div><h1>Stock movements</h1><div class="sub">Every change to stock, newest first. Orders reserve and dispatch stock automatically.</div></div>
     ${raw(canEdit('stock') ? '<div class="actions"><button class="btn primary" type="button" id="add-m">Record stock movement</button></div>' : '')}</div>
     <form class="filters" id="m-filters">

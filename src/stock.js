@@ -23,6 +23,9 @@ const EFFECT = {
  * For 'Stock adjustment' pass direction +1 (found extra copies) or -1 (copies missing).
  */
 async function moveStock(t, { bookId, type, qty, saleId = null, note = null, user = null, direction = 1 }) {
+  // Other titles (any book typed in by name) are not counted in stock: nothing to move.
+  const kind = await t.get('SELECT no_stock FROM books WHERE id = ?', [bookId]);
+  if (kind && kind.no_stock) return null;
   const [oh, rs] = type === 'Stock adjustment' ? [direction < 0 ? -1 : 1, 0] : EFFECT[type];
   const dOn = oh * qty, dRes = rs * qty;
   // One atomic statement: the change is applied only if the figures stay valid, so two requests
@@ -48,7 +51,8 @@ async function moveStock(t, { bookId, type, qty, saleId = null, note = null, use
  * the books inside it. Ordered by book id so concurrent sales lock rows in the same order.
  */
 const SALE_STOCK_SQL = `SELECT COALESCE(pi.book_id, i.book_id) AS book_id, SUM(i.qty * COALESCE(pi.qty, 1)) AS qty
-  FROM sale_items i LEFT JOIN pack_items pi ON pi.pack_id = i.book_id WHERE i.sale_id = ? GROUP BY 1 ORDER BY 1`;
+  FROM sale_items i LEFT JOIN pack_items pi ON pi.pack_id = i.book_id JOIN books sb ON sb.id = COALESCE(pi.book_id, i.book_id)
+  WHERE i.sale_id = ? AND NOT sb.no_stock GROUP BY 1 ORDER BY 1`; // Other titles (no_stock) are not counted in stock
 const saleStock = (t, saleId) => t.all(SALE_STOCK_SQL, [saleId]);
 
 module.exports = { moveStock, saleStock, EFFECT };

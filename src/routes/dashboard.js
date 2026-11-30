@@ -18,8 +18,8 @@ module.exports = (app, { db, perm }) => {
         FROM sales`);
       Object.assign(m, d, { pending_dispatch: d.awaiting_packing + d.packing + d.ready });
       out.low_stock = await db.all(`SELECT id, sku, name, on_hand, reserved, (on_hand - reserved) AS available, min_stock
-        FROM books WHERE active = 1 AND kind = 'Book' AND (on_hand - reserved) <= min_stock ORDER BY (on_hand - reserved) - min_stock, name LIMIT 20`);
-      m.low_stock = (await db.get(`SELECT COUNT(*) n FROM books WHERE active = 1 AND kind = 'Book' AND (on_hand - reserved) <= min_stock`)).n;
+        FROM books WHERE active = 1 AND kind = 'Book' AND NOT no_stock AND (on_hand - reserved) <= min_stock ORDER BY (on_hand - reserved) - min_stock, name LIMIT 20`);
+      m.low_stock = (await db.get(`SELECT COUNT(*) n FROM books WHERE active = 1 AND kind = 'Book' AND NOT no_stock AND (on_hand - reserved) <= min_stock`)).n;
     }
     if (me.role === 'dispatch') return res.json(out);
 

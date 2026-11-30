@@ -135,10 +135,10 @@ module.exports = (app, { db, perm, customerQuery, queryArgs, ownId = async () =>
     }
     // Bought before (30 Nov 2026): each book or set the person has bought, newest first, with the month of the last order.
     const bought = new Map();
-    for (const r of await db.all(`SELECT s.customer_id, b.name, MAX(s.sale_date) AS last_date
+    for (const r of await db.all(`SELECT s.customer_id, COALESCE(i.title, b.name) AS name, MAX(s.sale_date) AS last_date
         FROM follow_up_members m JOIN sales s ON s.customer_id = m.customer_id AND s.status <> 'Cancelled'
         JOIN sale_items i ON i.sale_id = s.id JOIN books b ON b.id = i.book_id
-        WHERE m.list_id = ? GROUP BY s.customer_id, b.id, b.name ORDER BY s.customer_id, last_date DESC, b.name`, [id])) {
+        WHERE m.list_id = ? GROUP BY s.customer_id, b.id, COALESCE(i.title, b.name) ORDER BY s.customer_id, last_date DESC, 2`, [id])) {
       if (!bought.has(r.customer_id)) bought.set(r.customer_id, []);
       bought.get(r.customer_id).push({ name: r.name, last_date: r.last_date });
     }

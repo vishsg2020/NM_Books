@@ -829,3 +829,41 @@ test('30 Nov 2026: returns with refunds — Dispatch records what came back, the
   const c2 = (await A.get(`/api/sales/${cod.id}`)).data;
   assert.equal(c2.balance, 0); assert.equal(c2.returns[0].refund_status, 'No refund');
 });
+
+test('30 Nov 2026: Other titles — any book typed in by name, any price, not counted in stock', async () => {
+  const other = ok(await A.post('/api/books', { sku: 'OTHER', name: 'Other titles', category: 'Other', price: 0 }));
+  const base = { customer_name: 'Other Person', customer_phone: '9700000088', address: 'House 88', state: 'Kerala', location: 'Kollam', pin: '691088', payment_method: 'UPI' };
+  // the name and the price are needed
+  assert.equal((await T.post('/api/sales', { ...base, items: [{ book_id: other.id, qty: 1, unit_price: 150 }] })).status, 400);
+  assert.equal((await T.post('/api/sales', { ...base, items: [{ book_id: other.id, qty: 1, title: 'Kanakkinte Kali' }] })).status, 400);
+  const m0 = (await A.get(`/api/books/${maam.id}`)).data;
+  const s = ok(await T.post('/api/sales', { ...base, items: [
+    { book_id: maam.id, qty: 1 },
+    { book_id: other.id, qty: 2, unit_price: 150, title: 'Kanakkinte Kali' },
+    { book_id: other.id, qty: 1, unit_price: 0, title: 'Free bookmark' },
+  ] }));
+  assert.deepEqual(s.items.map(i => i.book_name), ['Maambazham', 'Kanakkinte Kali', 'Free bookmark']);
+  assert.equal(s.total_amount, maam.price + 300 + (s.delivery_charge || 0) + (s.cod_charge || 0));
+  assert.equal((await A.get(`/api/books/${other.id}`)).data.reserved, 0); // not counted in stock
+  assert.equal((await A.get(`/api/books/${maam.id}`)).data.reserved, m0.reserved + 1);
+  // the same name twice is one line
+  assert.equal((await T.post('/api/sales', { ...base, items: [{ book_id: other.id, qty: 1, unit_price: 10, title: 'Book X' }, { book_id: other.id, qty: 1, unit_price: 10, title: 'book x' }] })).status, 400);
+  // dispatch, the Sales list, the suggestions, and a return: no stock moves for Other titles
+  ok(await D.post(`/api/sales/${s.id}/status`, { status: 'Dispatched' }), 200);
+  assert.ok((await T.get('/api/sales?q=Other%20Person')).data.rows[0].books.includes('Kanakkinte Kali × 2'));
+  assert.ok((await T.get('/api/sales/other-titles')).data.includes('Kanakkinte Kali'));
+  const line = s.items.find(i => i.book_name === 'Kanakkinte Kali');
+  ok(await D.post(`/api/sales/${s.id}/returns`, { received_on: '2026-11-16', reason: 'Customer returned', items: [{ item_id: line.id, qty: 1 }] }));
+  const o = (await A.get(`/api/books/${other.id}`)).data; assert.equal(o.on_hand, 0); assert.equal(o.reserved, 0);
+  assert.equal((await A.post('/api/inventory/movements', { book_id: other.id, type: 'Stock received', qty: 5 })).status, 400);
+  assert.ok(!(await D.get('/api/stock-counts')).data.open); // (no count open) and Other titles is never a count line
+  const c = ok(await D.post('/api/stock-counts', {}));
+  assert.ok(!(await D.get(`/api/stock-counts/${c.id}`)).data.lines.some(l => l.book_id === other.id));
+  ok(await A.post(`/api/stock-counts/${c.id}/cancel`, {}), 200);
+  // the Admin's edit keeps the names
+  assert.equal((await A.send('PATCH', `/api/sales/${s.id}`, { reason: 'typo', items: s.items.map(i => ({ book_id: i.book_id, qty: i.qty, unit_price: i.unit_price, title: i.title })) })).status, 422); // books came back: fixed
+  const s2 = ok(await T.post('/api/sales', { ...base, items: [{ book_id: other.id, qty: 1, unit_price: 99, title: 'Kanakinte Kali' }] }));
+  const e = ok(await A.send('PATCH', `/api/sales/${s2.id}`, { reason: 'Spelling', items: [{ book_id: other.id, qty: 1, unit_price: 120, title: 'Kanakkinte Kali' }] }), 200);
+  assert.equal((await A.get(`/api/sales/${s2.id}`)).data.items[0].book_name, 'Kanakkinte Kali'); assert.ok(e);
+  assert.equal((await A.get(`/api/books/${other.id}`)).data.reserved, 0);
+});

@@ -54,7 +54,7 @@ module.exports = (app, { db, perm }) => {
       if (req.user.role === 'dispatch' && s.status === 'Completed') throw forbidden();
       if (!RETURNABLE.includes(s.status)) throw unprocessable(s.status === 'Cancelled' ? 'This order is cancelled' : 'The books of this order have not left yet. Cancel the order instead, or change it.');
       if (receivedOn < s.sale_date) throw bad('The date received back is before the order', { field: 'Date received back' });
-      const items = await t.all(`SELECT i.id, i.book_id, i.qty, i.unit_price, b.name,
+      const items = await t.all(`SELECT i.id, i.book_id, i.qty, i.unit_price, COALESCE(i.title, b.name) AS name,
           i.qty - COALESCE((SELECT SUM(ri.qty) FROM sale_return_items ri WHERE ri.item_id = i.id), 0) AS left
         FROM sale_items i JOIN books b ON b.id = i.book_id WHERE i.sale_id = ? ORDER BY i.id`, [id]);
       let amount = 0;
@@ -78,7 +78,7 @@ module.exports = (app, { db, perm }) => {
         await t.run('INSERT INTO sale_return_items (return_id, item_id, qty, damaged, amount) VALUES (?,?,?,?,?)', [r.id, l.item_id, l.qty, l.damaged, l.amount]);
         // A set comes back as the books inside it.
         const parts = await t.all(`SELECT COALESCE(pi.book_id, b.id) AS book_id, COALESCE(pi.qty, 1) AS per
-          FROM books b LEFT JOIN pack_items pi ON pi.pack_id = b.id WHERE b.id = ? ORDER BY 1`, [l.book_id]);
+          FROM books b LEFT JOIN pack_items pi ON pi.pack_id = b.id WHERE b.id = ? AND NOT b.no_stock ORDER BY 1`, [l.book_id]);
         const tag = `Return on ${s.sale_no}`;
         for (const p of parts) {
           if (l.qty) await moveStock(t, { bookId: p.book_id, type: 'Stock returned', qty: l.qty * p.per, saleId: id, note: tag, user: req.user });

@@ -65,7 +65,7 @@ module.exports = (app, { db, perm }) => {
     const id = await db.tx(async t => {
       if (await t.get(`SELECT 1 FROM stock_counts WHERE status IN ('Counting', 'Checking')`)) throw unprocessable('A stock count is already open. Finish or cancel it first.');
       const c = await t.get('INSERT INTO stock_counts (started_by) VALUES (?) RETURNING id', [req.user.id]);
-      const r = await t.run(`INSERT INTO stock_count_lines (count_id, book_id) SELECT ?, id FROM books WHERE kind = 'Book' AND active = 1`, [c.id]);
+      const r = await t.run(`INSERT INTO stock_count_lines (count_id, book_id) SELECT ?, id FROM books WHERE kind = 'Book' AND active = 1 AND NOT no_stock`, [c.id]);
       if (!r.rowCount) throw unprocessable('There are no active single books to count');
       await audit(t, req.user, 'stock_count', c.id, 'started', null, { books: r.rowCount });
       return c.id;

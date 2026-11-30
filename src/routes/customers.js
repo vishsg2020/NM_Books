@@ -323,13 +323,13 @@ module.exports = (app, { db, perm, requireAdmin, access }) => {
     const sales = await db.all(`SELECT s.id, s.sale_no, s.sale_date, s.channel, s.status, s.total_amount, s.amount_received,
         GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0) AS balance, s.returned_amount, s.refunded_amount, s.payment_status, s.due_date, u.name AS salesperson_name
       FROM sales s JOIN users u ON u.id = s.salesperson_id WHERE s.customer_id = ? ORDER BY s.sale_date DESC, s.id DESC`, [c.id]);
-    const items = await db.all(`SELECT i.sale_id, i.qty, i.unit_price, i.line_total, b.name AS book_name, b.sku
+    const items = await db.all(`SELECT i.sale_id, i.qty, i.unit_price, i.line_total, COALESCE(i.title, b.name) AS book_name, b.sku
       FROM sale_items i JOIN books b ON b.id = i.book_id JOIN sales s ON s.id = i.sale_id WHERE s.customer_id = ? ORDER BY i.id`, [c.id]);
     const payments = await db.all(`SELECT p.id, p.sale_id, p.amount, p.method, p.paid_on, p.note, s.sale_no
       FROM payments p JOIN sales s ON s.id = p.sale_id WHERE s.customer_id = ? ORDER BY p.paid_on DESC, p.id DESC`, [c.id]);
-    const books = await db.all(`SELECT b.id, b.name, b.sku, SUM(i.qty) AS qty, MAX(s.sale_date) AS last_date
+    const books = await db.all(`SELECT b.id, COALESCE(i.title, b.name) AS name, b.sku, SUM(i.qty) AS qty, MAX(s.sale_date) AS last_date
       FROM sale_items i JOIN books b ON b.id = i.book_id JOIN sales s ON s.id = i.sale_id
-      WHERE s.customer_id = ? AND s.status <> 'Cancelled' GROUP BY b.id, b.name, b.sku ORDER BY b.name`, [c.id]);
+      WHERE s.customer_id = ? AND s.status <> 'Cancelled' GROUP BY b.id, COALESCE(i.title, b.name), b.sku ORDER BY 2`, [c.id]);
     for (const s of sales) s.items = items.filter(i => i.sale_id === s.id);
     const calls = await db.all(`SELECT ${require('./calls').CALL_LIST} ${require('./calls').CALL_FROM} WHERE c.customer_id = ? ORDER BY c.called_at DESC, c.id DESC LIMIT 200`, [c.id]);
     const messages = await db.all(`SELECT m.id, m.kind, m.created_at, u.name AS user_name, l.name AS list_name, b.name AS book_name FROM customer_messages m

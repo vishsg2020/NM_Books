@@ -5,7 +5,7 @@ const { bad, notFound, conflict, str, int, money, bool, oneOf, idParam } = requi
 const P = require('../prices');
 
 // A pack has no stock of its own: its available figure is how many whole packs the books inside allow.
-const COLS = `b.id, b.sku, b.name, b.category, b.kind, b.mrp, b.price, b.description, b.min_stock, b.on_hand, b.reserved,
+const COLS = `b.id, b.sku, b.name, b.category, b.kind, b.mrp, b.price, b.description, b.min_stock, b.on_hand, b.reserved, b.no_stock,
   CASE WHEN b.kind = 'Pack' THEN COALESCE((SELECT MIN((c.on_hand - c.reserved) / pi.qty) FROM pack_items pi JOIN books c ON c.id = pi.book_id WHERE pi.pack_id = b.id), 0)
        ELSE b.on_hand - b.reserved END AS available,
   (SELECT string_agg(c.name || CASE WHEN pi.qty > 1 THEN ' × ' || pi.qty ELSE '' END, ', ' ORDER BY c.name) FROM pack_items pi JOIN books c ON c.id = pi.book_id WHERE pi.pack_id = b.id) AS contents,
@@ -47,7 +47,7 @@ module.exports = (app, { db, perm }) => {
     const where = []; const p = {};
     if (req.query.active === '1') where.push('b.active = 1');
     if (req.query.active === '0') where.push('b.active = 0');
-    if (req.query.low === '1') where.push("b.active = 1 AND b.kind = 'Book' AND (b.on_hand - b.reserved) <= b.min_stock");
+    if (req.query.low === '1') where.push("b.active = 1 AND b.kind = 'Book' AND NOT b.no_stock AND (b.on_hand - b.reserved) <= b.min_stock");
     if (req.query.kind === 'Book' || req.query.kind === 'Pack') { where.push('b.kind = @kind'); p.kind = req.query.kind; }
     if (req.query.category) { where.push('b.category = @category'); p.category = String(req.query.category); }
     if (req.query.q) { where.push("(b.name ILIKE @q OR b.sku ILIKE @q OR b.category ILIKE @q OR b.name_ml ILIKE @q OR b.author ILIKE @q)"); p.q = '%' + String(req.query.q).replace(/[%_\\]/g, '\\$&') + '%'; }
@@ -84,6 +84,8 @@ module.exports = (app, { db, perm }) => {
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
         [f.sku, f.name, f.category, kind, f.mrp, f.price, f.description, kind === 'Pack' ? 0 : f.min_stock, f.active ?? 1, f.discount_group || null, f.name_ml, f.author, f.website_url, f.amazon_url]);
       for (const it of items) await t.run('INSERT INTO pack_items (pack_id, book_id, qty) VALUES (?,?,?)', [r.id, it.book_id, it.qty]);
+      // SKU OTHER is the "Other titles" entry: any book typed in by name, not counted in stock.
+      if (kind === 'Book' && String(f.sku).toUpperCase() === 'OTHER') await t.run('UPDATE books SET no_stock = true WHERE id = ?', [r.id]);
       if (opening > 0) await moveStock(t, { bookId: r.id, type: 'Opening stock', qty: opening, user: req.user });
       await audit(t, req.user, 'book', r.id, 'created', null, { ...f, kind, opening_stock: opening, items: items.length ? items : undefined });
       return r.id;

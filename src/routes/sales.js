@@ -24,7 +24,7 @@ const LIST = `s.id, s.sale_no, s.sale_date, s.channel, s.status, s.customer_id, 
   GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0) AS balance, s.returned_amount, s.refunded_amount, s.payment_method, s.payment_status, s.due_date, s.salesperson_id,
   u.name AS salesperson_name, s.created_at,
   (SELECT COALESCE(SUM(i.qty),0) FROM sale_items i WHERE i.sale_id = s.id) AS total_qty,
-  (SELECT string_agg(b.name || ' × ' || i.qty, ', ' ORDER BY i.id) FROM sale_items i JOIN books b ON b.id = i.book_id WHERE i.sale_id = s.id) AS books`;
+  (SELECT string_agg(COALESCE(i.title, b.name) || ' × ' || i.qty, ', ' ORDER BY i.id) FROM sale_items i JOIN books b ON b.id = i.book_id WHERE i.sale_id = s.id) AS books`;
 
 module.exports = (app, { db, perm, access }) => {
   /**
@@ -50,7 +50,7 @@ module.exports = (app, { db, perm, access }) => {
       LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = ?`, [id]);
     if (!sale) return null;
     delete sale.request_key;
-    sale.items = await db.all(`SELECT i.id, i.book_id, i.qty, i.unit_price, i.line_total, b.name AS book_name, b.sku
+    sale.items = await db.all(`SELECT i.id, i.book_id, i.qty, i.unit_price, i.line_total, COALESCE(i.title, b.name) AS book_name, i.title, b.no_stock, b.sku
       FROM sale_items i JOIN books b ON b.id = i.book_id WHERE i.sale_id = ? ORDER BY i.id`, [id]);
     sale.imported = !!sale.import_ref;
     sale.payments = await db.all(`SELECT p.id, p.amount, p.method, p.paid_on, p.note, p.created_at, u.name AS user_name
@@ -58,7 +58,7 @@ module.exports = (app, { db, perm, access }) => {
     // Returns and refunds (30 Nov 2026)
     sale.returns = await db.all(`SELECT r.id, r.received_on, r.reason, r.note, r.amount, r.charges, r.refund_due, r.refund_status, r.closed_note, r.created_at, u.name AS user_name
       FROM sale_returns r JOIN users u ON u.id = r.user_id WHERE r.sale_id = ? ORDER BY r.id`, [id]);
-    for (const r of sale.returns) r.items = await db.all(`SELECT ri.item_id, ri.qty, ri.damaged, ri.amount, b.name AS book_name
+    for (const r of sale.returns) r.items = await db.all(`SELECT ri.item_id, ri.qty, ri.damaged, ri.amount, COALESCE(i.title, b.name) AS book_name
       FROM sale_return_items ri JOIN sale_items i ON i.id = ri.item_id JOIN books b ON b.id = i.book_id WHERE ri.return_id = ? ORDER BY i.id`, [r.id]);
     sale.refunds = await db.all(`SELECT f.id, f.return_id, f.amount, f.method, f.refunded_on, f.reference, f.note, f.created_at, u.name AS user_name
       FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.sale_id = ? ORDER BY f.refunded_on, f.id`, [id]);
@@ -95,6 +95,11 @@ module.exports = (app, { db, perm, access }) => {
     const totals = await db.get(`SELECT COUNT(*) AS orders, COALESCE(SUM(s.total_amount),0) AS amount, COALESCE(SUM(s.amount_received - s.refunded_amount),0) AS received,
         COALESCE(SUM(GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0)),0) AS balance FROM sales s ${w}`, p);
     res.json({ rows: rows.slice(0, 500), truncated: rows.length > 500, totals });
+  });
+
+  // Names typed on Other titles lines, most used first, for the suggestions on Record a sale (30 Nov 2026).
+  app.get('/api/sales/other-titles', perm('sales'), async (_req, res) => {
+    res.json((await db.all(`SELECT min(title) AS title FROM sale_items WHERE title IS NOT NULL GROUP BY lower(title) ORDER BY COUNT(*) DESC, 1 LIMIT 200`)).map(r => r.title));
   });
 
   app.get('/api/sales/:id', perm('sales'), async (req, res) => {

@@ -836,3 +836,6 @@ fieldset.wa-kinds { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; displ
 .ret-row { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .ret-row input { width: 100%; }
 @media (max-width: 560px) { .ret-head, .ret-row { grid-template-columns: 1fr 44px 70px 70px; } }
+/* Other titles (30 Nov 2026): the book's name under the line */
+.other-title { display: block; width: 100%; margin-top: 6px; }
+.other-title.hidden { display: none; }

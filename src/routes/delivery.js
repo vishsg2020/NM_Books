@@ -45,7 +45,7 @@ async function getConfig(db) {
 const SHIPPED = `
   SELECT s.id, s.sale_no, s.sale_date, s.channel, s.platform, s.status, s.customer_id, s.customer_name, s.customer_phone,
     s.courier, s.tracking_no, s.total_amount, c.location AS district, d.day AS sent_day,
-    (SELECT string_agg(b.name || CASE WHEN i.qty > 1 THEN ' × ' || i.qty ELSE '' END, ', ' ORDER BY i.id)
+    (SELECT string_agg(COALESCE(i.title, b.name) || CASE WHEN i.qty > 1 THEN ' × ' || i.qty ELSE '' END, ', ' ORDER BY i.id)
        FROM sale_items i JOIN books b ON b.id = i.book_id WHERE i.sale_id = s.id) AS books
   FROM sales s
   JOIN (SELECT sale_id, MIN(to_char(at::timestamptz AT TIME ZONE '${tz}', 'YYYY-MM-DD')) AS day
@@ -90,7 +90,7 @@ module.exports = (app, { db, perm, requireAdmin }) => {
       .map(k => ({ ...k, order: byId.get(k.sale_id) })).reverse();
     // Checked: every call made in the month, newest first.
     const done = await db.all(`SELECT ${CHECK_COLS}, s.sale_no, s.customer_id, s.customer_name, s.customer_phone,
-        (SELECT string_agg(b.name, ', ' ORDER BY i.id) FROM sale_items i JOIN books b ON b.id = i.book_id WHERE i.sale_id = s.id) AS books
+        (SELECT string_agg(COALESCE(i.title, b.name), ', ' ORDER BY i.id) FROM sale_items i JOIN books b ON b.id = i.book_id WHERE i.sale_id = s.id) AS books
       ${CHECK_FROM} JOIN sales s ON s.id = k.sale_id
       WHERE substr(to_char(k.checked_at::timestamptz AT TIME ZONE '${tz}', 'YYYY-MM-DD'), 1, 7) = @month ORDER BY k.id DESC LIMIT 500`, { month });
     const delivered = done.filter(k => k.result === 'happy' || k.result === 'not_happy');

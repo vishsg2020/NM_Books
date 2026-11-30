@@ -28,6 +28,7 @@ module.exports = (app, { db, perm }) => {
     const bookId = int(b.book_id, { required: true, min: 1, name: 'Book' });
     const type = oneOf(b.type, MANUAL, { required: true, name: 'Movement type' });
     const qty = int(b.qty, { required: true, min: 1, max: 1000000, name: 'Quantity' });
+    if ((await db.get('SELECT no_stock FROM books WHERE id = ?', [bookId]))?.no_stock) throw bad('Other titles are not counted in stock', { field: 'Book' });
     const note = str(b.note, { name: 'Note', max: 500, required: NEEDS_NOTE.includes(type) });
     let direction = 1;
     if (type === 'Stock adjustment') direction = oneOf(b.direction, ['add', 'remove'], { required: true, name: 'Adjustment direction' }) === 'remove' ? -1 : 1;

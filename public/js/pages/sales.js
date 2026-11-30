@@ -332,7 +332,9 @@ function editPaymentForm(s, p, done, back) {
 /** Admin: correct a saved sale — its details and its books. Stock and totals follow. */
 function editSaleForm(s, done, back) {
   const books = state.books.filter(b => b.active || s.items.some(i => i.book_id === b.id)).sort((a, b) => a.name.localeCompare(b.name));
-  const line = i => `<tr><td class="c-book"><select aria-label="Book">${options(books.map(b => [b.id, b.name + (b.kind === 'Pack' ? ' (set)' : '')]), i?.book_id, 'Select book or set')}</select></td>
+  const isOther = id => !!books.find(b => String(b.id) === String(id))?.no_stock;
+  const line = i => `<tr><td class="c-book"><select aria-label="Book">${options(books.map(b => [b.id, b.name + (b.kind === 'Pack' ? ' (set)' : '')]), i?.book_id, 'Select book or set')}</select>
+    <input data-title class="other-title${isOther(i?.book_id) ? '' : ' hidden'}" aria-label="Which book? (Other titles)" maxlength="120" placeholder="Which book? Type its name" value="${esc(i?.title || '')}"></td>
     <td class="c-qty"><input data-qty aria-label="Quantity" type="number" inputmode="numeric" min="1" step="1" value="${i?.qty ?? 1}"></td>
     <td class="c-price"><input data-price aria-label="Unit price" type="number" inputmode="numeric" min="0" step="1" value="${i?.unit_price ?? ''}"></td>
     <td class="c-total"></td><td class="c-x"><button class="btn small" type="button" data-remove aria-label="Remove this book">×</button></td></tr>`;
@@ -378,13 +380,19 @@ function editSaleForm(s, done, back) {
         d.querySelector('#es-bal').textContent = bal < 0 ? `${inr(-bal)} less than was received` : inr(bal); d.querySelector('#es-bal').classList.toggle('due', bal !== 0);
       };
       lines.addEventListener('input', recalc); d.querySelector('#es-dc')?.addEventListener('input', recalc); d.querySelector('#es-cc')?.addEventListener('input', recalc);
-      lines.addEventListener('change', e => { if (e.target.tagName === 'SELECT') { const b = books.find(x => String(x.id) === e.target.value); const p = e.target.closest('tr').querySelector('[data-price]'); if (b && !p.value) p.value = b.price; recalc(); } });
+      lines.addEventListener('change', e => {
+        if (e.target.tagName !== 'SELECT') return;
+        const b = books.find(x => String(x.id) === e.target.value); const tr = e.target.closest('tr'); const p = tr.querySelector('[data-price]');
+        if (b && !b.no_stock && !p.value) p.value = b.price;
+        tr.querySelector('[data-title]').classList.toggle('hidden', !b?.no_stock); recalc();
+      });
       lines.addEventListener('click', e => { const x = e.target.closest('[data-remove]'); if (x && lines.querySelectorAll('tr').length > 1) { x.closest('tr').remove(); recalc(); } });
       d.querySelector('#es-add').addEventListener('click', () => { lines.insertAdjacentHTML('beforeend', line(null)); recalc(); });
       d.querySelector('#es-back').addEventListener('click', back);
       recalc();
       onSubmit(d.querySelector('#es-form'), async v => {
-        const items = [...lines.querySelectorAll('tr')].map(r => ({ book_id: r.querySelector('select').value, qty: r.querySelector('[data-qty]').value, unit_price: r.querySelector('[data-price]').value })).filter(i => i.book_id);
+        const items = [...lines.querySelectorAll('tr')].map(r => ({ book_id: r.querySelector('select').value, qty: r.querySelector('[data-qty]').value, unit_price: r.querySelector('[data-price]').value,
+          title: isOther(r.querySelector('select').value) ? r.querySelector('[data-title]').value.trim() || undefined : undefined })).filter(i => i.book_id);
         await api('PATCH', `/api/sales/${s.id}`, { ...v, items });
         toast(`${s.sale_no} changed`); window.dispatchEvent(new Event('nm:changed')); done();
       });

@@ -51,6 +51,7 @@ export async function saleForm({ customer = null, after = () => {}, callId = nul
       <fieldset><legend id="s-cust-legend">Customer</legend><div id="s-channel"></div></fieldset>
       <fieldset><legend>Books</legend><div class="hint" id="s-books-hint"></div>
         <table class="lines"><thead><tr><th scope="col">Book</th><th scope="col">Quantity</th><th scope="col">Unit price (₹)</th><th scope="col" class="c-total">Total</th><th scope="col"><span class="sr-only">Remove</span></th></tr></thead><tbody id="s-lines"></tbody></table>
+        <datalist id="other-titles"></datalist>
         <div class="btn-row"><button class="btn small" type="button" id="s-add-line">Add another book</button><span class="muted small" id="s-price-hint"></span></div>
       </fieldset>
       <fieldset><legend>Payment</legend>
@@ -100,9 +101,11 @@ export async function saleForm({ customer = null, after = () => {}, callId = nul
           const line = qty * price; total += line;
           r.querySelector('.c-total').textContent = inr(line);
           const av = r.querySelector('.avail');
-          av.textContent = book ? `${book.available} available` : ''; av.classList.toggle('short', !!book && qty > book.available);
-          // A book can be on one line only: hide it in the other lines' lists.
-          for (const o of sel.options) o.hidden = !!o.value && o.value !== sel.value && picked.includes(o.value);
+          av.textContent = book ? (book.no_stock ? 'Not counted in stock' : `${book.available} available`) : ''; av.classList.toggle('short', !!book && !book.no_stock && qty > book.available);
+          // Other titles: the book's name is typed under it (30 Nov 2026)
+          const tt = r.querySelector('[data-title]'); tt.classList.toggle('hidden', !book?.no_stock); tt.required = !!book?.no_stock;
+          // A book can be on one line only: hide it in the other lines' lists (Other titles can be on several, one per name).
+          for (const o of sel.options) o.hidden = !!o.value && o.value !== sel.value && picked.includes(o.value) && !books.find(b => String(b.id) === o.value)?.no_stock;
         }
         const recv = Number($('#s-recv').value) || 0; const method = $('#s-pm').value;
         // Charges (tele-sales orders): the COD charge follows the payment method; both can be unticked.
@@ -122,17 +125,23 @@ export async function saleForm({ customer = null, after = () => {}, callId = nul
       };
       const addLine = () => {
         const n = ++lineSeq; const tr = document.createElement('tr');
-        tr.innerHTML = `<td class="c-book"><label class="sr-only" for="l-b${n}">Book</label><select id="l-b${n}">${options(books.map(b => [b.id, b.name + (b.kind === 'Pack' ? ' (set)' : '')]), '', 'Select book or set')}</select><span class="avail"></span></td>
+        tr.innerHTML = `<td class="c-book"><label class="sr-only" for="l-b${n}">Book</label><select id="l-b${n}">${options(books.map(b => [b.id, b.name + (b.kind === 'Pack' ? ' (set)' : '')]), '', 'Select book or set')}</select>
+            <label class="sr-only" for="l-t${n}">Which book?</label><input id="l-t${n}" data-title class="other-title hidden" maxlength="120" list="other-titles" placeholder="Which book? Type its name" autocomplete="off"><span class="avail"></span></td>
           <td class="c-qty"><label class="sr-only" for="l-q${n}">Quantity</label><input id="l-q${n}" data-qty type="number" inputmode="numeric" min="1" step="1" value="1" placeholder="Qty"></td>
           <td class="c-price"><label class="sr-only" for="l-p${n}">Unit price</label><input id="l-p${n}" data-price type="number" inputmode="numeric" min="0" step="1" placeholder="Price"></td>
           <td class="c-total">₹0</td>
           <td class="c-x"><button class="btn small" type="button" data-remove aria-label="Remove this book">×</button></td>`;
         lines.append(tr);
-        tr.querySelector('select').addEventListener('change', e => { const b = books.find(x => String(x.id) === e.target.value); const inp = tr.querySelector('[data-price]'); inp.value = b ? priceFor(b) : ''; inp.dataset.auto = inp.value; recalc(); });
+        tr.querySelector('select').addEventListener('change', e => {
+          const b = books.find(x => String(x.id) === e.target.value); const inp = tr.querySelector('[data-price]');
+          inp.value = b && !b.no_stock ? priceFor(b) : ''; inp.dataset.auto = inp.value; recalc(); // Other titles: the price is typed
+          if (b?.no_stock) tr.querySelector('[data-title]').focus();
+        });
         tr.querySelector('[data-remove]').addEventListener('click', () => { if (rows().length > 1) tr.remove(); else { tr.querySelector('select').value = ''; tr.querySelector('[data-price]').value = ''; } recalc(); });
         recalc(); return tr;
       };
       lines.addEventListener('input', recalc);
+      if (books.some(b => b.no_stock)) get('/api/sales/other-titles').then(list => { $('#other-titles').innerHTML = list.map(t => `<option value="${esc(t)}">`).join(''); }).catch(() => {});
       $('#s-add-line').addEventListener('click', () => addLine().querySelector('select').focus());
       $('#s-recv').addEventListener('input', recalc);
       $('#s-pm').addEventListener('change', recalc);
@@ -177,8 +186,13 @@ export async function saleForm({ customer = null, after = () => {}, callId = nul
       setChannel(channel);
 
       onSubmit(form, async v => {
-        const items = rows().map(r => ({ book_id: r.querySelector('select').value, qty: r.querySelector('[data-qty]').value, unit_price: r.querySelector('[data-price]').value }))
+        const items = rows().map(r => ({ book_id: r.querySelector('select').value, qty: r.querySelector('[data-qty]').value, unit_price: r.querySelector('[data-price]').value, title: r.querySelector('[data-title]').value.trim() || undefined }))
           .filter(i => i.book_id);
+        for (const i of items) {
+          const b = books.find(x => String(x.id) === String(i.book_id));
+          if (b?.no_stock && !i.title) throw new Error('Type the name of the book under Other titles');
+          if (b?.no_stock && i.unit_price === '') throw new Error(`Type the price of "${i.title}"`);
+        }
         if (!items.length) throw new Error('Select at least one book');
         const fair = channel === 'Exhibition';
         const body = { ...v, channel: fair ? 'Onsite' : channel, items, request_key: requestKey, call_id: callId || undefined, gift_pack: !fair && !!v.gift_pack };

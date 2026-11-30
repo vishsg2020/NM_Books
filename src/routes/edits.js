@@ -11,6 +11,7 @@ const OPEN = ['Confirmed', 'Packing', 'Ready to Dispatch'];
 
 module.exports = (app, { db, requireAdmin }) => {
   const { paymentStatus } = require('./sales');
+  const { otherTitle, sameLines } = require('./sales-create');
 
   // ── Change a saved sale ──────────────────────────────────────────────────
   app.patch('/api/sales/:id', requireAdmin, async (req, res) => {
@@ -21,7 +22,7 @@ module.exports = (app, { db, requireAdmin }) => {
     if (sale.status === 'Cancelled') throw unprocessable('A cancelled sale cannot be changed');
     if (sale.returned_amount > 0 && b.items !== undefined) throw unprocessable('Books have come back on this order, so its books cannot be changed any more. Record what else came back as a return.');
     const lists = await getLists(db);
-    const oldItems = await db.all('SELECT book_id, qty, unit_price FROM sale_items WHERE sale_id = ? ORDER BY id', [id]);
+    const oldItems = await db.all('SELECT book_id, qty, unit_price, title FROM sale_items WHERE sale_id = ? ORDER BY id', [id]);
     const next = { sale_date: sale.sale_date, salesperson_id: sale.salesperson_id, customer_name: sale.customer_name, customer_phone: sale.customer_phone, address: sale.address,
       payment_method: sale.payment_method, due_date: sale.due_date, remarks: sale.remarks, platform_order_id: sale.platform_order_id,
       delivery_charge: sale.delivery_charge, cod_charge: sale.cod_charge };
@@ -44,14 +45,16 @@ module.exports = (app, { db, requireAdmin }) => {
     if (b.items !== undefined) {
       if (!Array.isArray(b.items) || !b.items.length) throw bad('A sale needs at least one book', { field: 'Books' });
       items = b.items.map((it, n) => ({ book_id: int(it && it.book_id, { required: true, min: 1, name: `Book on line ${n + 1}` }), qty: int(it && it.qty, { required: true, min: 1, max: 100000, name: `Quantity on line ${n + 1}` }),
-        unit_price: money(it && it.unit_price, { required: true, name: `Unit price on line ${n + 1}`, max: 1000000 }) }));
-      if (new Set(items.map(i => i.book_id)).size !== items.length) throw bad('The same book is on two lines. Put it on one line with the full quantity.', { field: 'Books' });
-      const books = await db.all('SELECT id, name, active FROM books WHERE id = ANY(?::int[])', [items.map(i => i.book_id)]);
-      for (const it of items) {
+        unit_price: money(it && it.unit_price, { required: true, name: `Unit price on line ${n + 1}`, max: 1000000 }),
+        title: str(it && it.title, { name: `Book name on line ${n + 1}`, max: 120 }) }));
+      const books = await db.all('SELECT id, name, active, no_stock FROM books WHERE id = ANY(?::int[])', [items.map(i => i.book_id)]);
+      for (const [n, it] of items.entries()) {
         const bk = books.find(x => x.id === it.book_id);
         if (!bk) throw bad('A selected book is not in the Book Master', { field: 'Books' });
         if (!bk.active && !oldItems.some(o => o.book_id === bk.id)) throw bad(`"${bk.name}" is inactive and cannot be added`, { field: 'Books' });
+        otherTitle(it, bk, n);
       }
+      sameLines(items);
       if (JSON.stringify(items) === JSON.stringify(oldItems)) items = null; // nothing changed
     }
     // Charges: kept as they are unless sent. The total is always the books plus the two charges.
@@ -73,7 +76,7 @@ module.exports = (app, { db, requireAdmin }) => {
         const moves = sale.import_ref ? null : OPEN.includes(sale.status) ? ['Reservation released', 'Stock reserved'] : sale.status === 'Completed' ? ['Stock returned', 'Onsite sale'] : ['Stock returned', 'Stock issued'];
         if (moves) for (const o of await saleStock(t, id)) await moveStock(t, { bookId: o.book_id, type: moves[0], qty: o.qty, saleId: id, user: req.user, note: 'Sale changed: old books taken off' });
         await t.run('DELETE FROM sale_items WHERE sale_id = ?', [id]);
-        for (const it of items) await t.run('INSERT INTO sale_items (sale_id, book_id, qty, unit_price, line_total) VALUES (?,?,?,?,?)', [id, it.book_id, it.qty, it.unit_price, it.qty * it.unit_price]);
+        for (const it of items) await t.run('INSERT INTO sale_items (sale_id, book_id, qty, unit_price, line_total, title) VALUES (?,?,?,?,?,?)', [id, it.book_id, it.qty, it.unit_price, it.qty * it.unit_price, it.title]);
         if (moves) for (const n of await saleStock(t, id)) await moveStock(t, { bookId: n.book_id, type: moves[1], qty: n.qty, saleId: id, user: req.user, note: 'Sale changed: new books put on' });
       }
       // A changed contact number moves the sale to that customer (not for onsite sales, which belong to the place).

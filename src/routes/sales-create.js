@@ -15,6 +15,21 @@ const MAX_CHARGE = 10000;
 let oldEntries = false; // tests only: the Online and school/bookstore entries from before 30 Nov 2026
 const { bad, forbidden, conflict, str, int, money, date, oneOf, bool, idParam, today, inr } = require('../util');
 
+/**
+ * "Other titles" (30 Nov 2026): a book that is not in the Book Master. The line carries the book's name, typed in,
+ * and a price typed in (any amount, ₹0 included). For every other book the name is the Book Master's, so `title` is dropped.
+ */
+function otherTitle(it, bk, n) {
+  if (!bk.no_stock) { it.title = null; return; }
+  if (!it.title) throw bad(`Type the name of the book on line ${n + 1} (Other titles)`, { field: 'Books' });
+  if (it.unit_price === null) throw bad(`Type the price of "${it.title}"`, { field: 'Books' });
+}
+/** A book can be on one line only; Other titles once per typed name. */
+function sameLines(items) {
+  const keys = items.map(i => `${i.book_id}|${(i.title || '').toLowerCase()}`);
+  if (new Set(keys).size !== keys.length) throw bad('The same book is on two lines. Put it on one line with the full quantity.', { field: 'Books' });
+}
+
 module.exports = (app, { db, load, perm }) => {
   const { paymentStatus, CHANNELS, METHODS } = require('./sales');
 
@@ -77,19 +92,21 @@ module.exports = (app, { db, load, perm }) => {
       qty: int(it && it.qty, { required: true, min: 1, max: 100000, name: `Quantity on line ${n + 1}` }),
       unit_price: it && it.unit_price !== undefined && it.unit_price !== '' && it.unit_price !== null
         ? money(it.unit_price, { name: `Unit price on line ${n + 1}`, max: 1000000 }) : null,
+      title: str(it && it.title, { name: `Book name on line ${n + 1}`, max: 120 }),
     }));
-    if (new Set(items.map(i => i.book_id)).size !== items.length) throw bad('The same book is on two lines. Put it on one line with the full quantity.', { field: 'Books' });
     // The price list for this sale: a set in a discount group gets its channel's discount on the MRP; the rest sells at MRP.
-    const books = await db.all('SELECT b.id, b.name, b.price, b.mrp, b.discount_group, b.active FROM books b WHERE b.id = ANY(?::int[])', [items.map(i => i.book_id)]);
+    const books = await db.all('SELECT b.id, b.name, b.price, b.mrp, b.discount_group, b.active, b.no_stock FROM books b WHERE b.id = ANY(?::int[])', [items.map(i => i.book_id)]);
     const discounts = await P.getDiscounts(db); const key = P.channelKey(channel, f.platform);
     for (const bk of books) bk.price = P.priceOf(bk, key, discounts);
     for (const it of items) {
       const bk = books.find(x => x.id === it.book_id);
       if (!bk) throw bad('A selected book is not in the Book Master', { field: 'Books' });
       if (!bk.active) throw bad(`"${bk.name}" is inactive and cannot be sold`, { field: 'Books' });
+      otherTitle(it, bk, items.indexOf(it));
       if (it.unit_price === null) it.unit_price = bk.price;
       it.line_total = it.qty * it.unit_price;
     }
+    sameLines(items);
     const booksTotal = items.reduce((s, i) => s + i.line_total, 0);
     // Delivery and COD charges are added to an order that is sent out (not to an onsite or exhibition sale).
     const delivery = channel === 'Onsite' ? 0 : money(b.delivery_charge, { name: 'Delivery charge', max: MAX_CHARGE }) ?? 0;
@@ -133,7 +150,7 @@ module.exports = (app, { db, load, perm }) => {
           total, received, method, paymentStatus(total, received, method), dueDate, remarks, requestKey, me.id, delivery, cod, b.gift_pack === true || b.gift_pack === 1 || b.gift_pack === '1' || b.gift_pack === 'on' ? 1 : 0]);
         // Lock books in a fixed order so two sales of the same books cannot deadlock.
         for (const it of items) {
-          await t.run('INSERT INTO sale_items (sale_id, book_id, qty, unit_price, line_total) VALUES (?,?,?,?,?)', [s.id, it.book_id, it.qty, it.unit_price, it.line_total]);
+          await t.run('INSERT INTO sale_items (sale_id, book_id, qty, unit_price, line_total, title) VALUES (?,?,?,?,?,?)', [s.id, it.book_id, it.qty, it.unit_price, it.line_total, it.title]);
         }
         // Rules: an order reserves stock; a completed onsite sale deducts it immediately.
         // A set or combo line moves the stock of each book inside it.
@@ -161,3 +178,5 @@ module.exports = (app, { db, load, perm }) => {
   });
 };
 module.exports.allowOld = v => { oldEntries = !!v; };
+module.exports.otherTitle = otherTitle;
+module.exports.sameLines = sameLines;
