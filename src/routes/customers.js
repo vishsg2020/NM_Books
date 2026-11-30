@@ -332,7 +332,6 @@ module.exports = (app, { db, perm, requireAdmin, access }) => {
       WHERE s.customer_id = ? AND s.status <> 'Cancelled' GROUP BY b.id, b.name, b.sku ORDER BY b.name`, [c.id]);
     for (const s of sales) s.items = items.filter(i => i.sale_id === s.id);
     const calls = await db.all(`SELECT ${require('./calls').CALL_LIST} ${require('./calls').CALL_FROM} WHERE c.customer_id = ? ORDER BY c.called_at DESC, c.id DESC LIMIT 200`, [c.id]);
-    const visits = await db.all(`SELECT ${require('./visits').VISIT_LIST} ${require('./visits').VISIT_FROM} WHERE v.customer_id = ? ORDER BY v.visit_date DESC, v.id DESC LIMIT 200`, [c.id]);
     const messages = await db.all(`SELECT m.id, m.kind, m.created_at, u.name AS user_name, l.name AS list_name, b.name AS book_name FROM customer_messages m
       JOIN users u ON u.id = m.user_id LEFT JOIN follow_up_lists l ON l.id = m.list_id LEFT JOIN books b ON b.id = m.book_id
       WHERE m.customer_id = ? ORDER BY m.id DESC LIMIT 100`, [c.id]);
@@ -341,7 +340,7 @@ module.exports = (app, { db, perm, requireAdmin, access }) => {
     const lists = await db.all(`SELECT l.id, l.name, l.closed_at, m.status FROM follow_up_members m JOIN follow_up_lists l ON l.id = m.list_id
       WHERE m.customer_id = ? ORDER BY l.id DESC`, [c.id]);
     const delivery_checks = await require('./delivery').checksFor(db, { customerId: c.id });
-    res.json({ ...c, sales, payments, books, calls, visits, messages, feedback, lists, delivery_checks });
+    res.json({ ...c, sales, payments, books, calls, messages, feedback, lists, delivery_checks });
   });
 
   app.patch('/api/customers/:id', perm('customers'), async (req, res) => {

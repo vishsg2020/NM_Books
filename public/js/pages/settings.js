@@ -7,12 +7,11 @@ const TABS = [['general', 'General'], ['users', 'Users'], ['access', 'Roles & ac
 
 const THEME_NAMES = { green: 'Nalla Malayalam green', blue: 'Blue', teal: 'Teal', maroon: 'Maroon', purple: 'Purple', orange: 'Orange', charcoal: 'Charcoal' };
 
-const ORDER = ['payment_methods', 'call_statuses', 'call_outcomes', 'location_types', 'customer_types'];
+const ORDER = ['payment_methods', 'call_statuses', 'call_outcomes', 'customer_types']; // Onsite location types left with Visits (30 Nov 2026)
 const HELP = {
   payment_methods: 'Offered when a sale or a payment is recorded.',
   call_statuses: 'Offered when a call is logged. Every status except Answered counts as not answered in the report.',
   call_outcomes: 'Offered for an answered call.',
-  location_types: 'Offered when a visit is recorded: every type except Exhibition, which has its own option on Record a sale.',
   customer_types: 'Offered on a customer\'s details. Onsite location types are added here automatically.',
 };
 

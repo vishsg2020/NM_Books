@@ -805,3 +805,11 @@ fieldset.wa-kinds { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; displ
 .signed-in { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--surface); margin-top: 16px; }
 .signed-in h3 { font-size: 15px; margin: 0 0 6px; }
 .signed-in .btn { margin: 4px 0 2px; }
+
+/* Log a call: Hot lead tick (30 Nov 2026) */
+.check.hot-lead { border: 1.5px solid #E8590C; background: #FFF4E6; border-radius: 10px; padding: 8px 12px; margin: 0 0 12px; font-weight: 600; flex-wrap: wrap; }
+.check.hot-lead.hidden { display: none; }
+.check.hot-lead .muted { font-weight: 400; }
+.bought { margin: 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.35; }
+.bought li + li { margin-top: 2px; }
+.bought .muted { white-space: nowrap; }

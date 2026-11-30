@@ -7,13 +7,52 @@ const tone = { Answered: 'green', 'Not Answered': 'amber', Busy: 'amber', 'Switc
 const cpill = t => (t ? pill(t, tone[t] ?? '').__raw : '');
 const fuText = c => (c.followup_at ? (c.followup_at.endsWith('T00:00') ? fmtDate(c.followup_date) : fmtDT(c.followup_at)) : '');
 const manager = () => wide();
+const hotBadge = c => (c.hot_lead ? ' ' + pill('🔥 Hot lead', 'red').__raw : '');
+
+/**
+ * What comes after a call (30 Nov 2026), the same rule as the server: 'none' — no next date (Wrong Number; Answered and
+ * Not Interested or Sale); 'required' (Answered and Follow-up or Interested); 'again' — not reached, call again (tomorrow
+ * is filled in and can be changed or cleared); 'optional' — any other outcome added in Settings.
+ */
+export function nextStep(status, outcome) {
+  if (!status) return 'pick';
+  if (status === 'Wrong Number') return 'none';
+  if (status !== 'Answered') return 'again';
+  if (outcome === 'Not Interested' || outcome === 'Sale') return 'none';
+  if (outcome === 'Follow-up' || outcome === 'Interested') return 'required';
+  return 'optional';
+}
+
+/**
+ * Keeps the outcome, the next date and the Hot lead tick in step with the status and outcome on a call form.
+ * `el`: status() and outcome() read the choice; keep: an existing call (do not fill in a date on opening); outField, dateBlock (rows hidden together), date, time, label, hot (its row) are elements.
+ */
+function wireNextStep(form, el) {
+  let autoDate = ''; // the "tomorrow" the form filled in, so it can be taken back if the status changes
+  let last = el.keep ? nextStep(el.status(), el.status() === 'Answered' ? el.outcome() : null) : null; // editing: keep the saved date as it is
+  const sync = () => {
+    const st = el.status(); const out = el.outcome(); const step = nextStep(st, st === 'Answered' ? out : null);
+    el.outField.classList.toggle('hidden', st !== 'Answered');
+    for (const b of el.dateBlock) b.classList.toggle('hidden', step === 'none' || step === 'pick');
+    if (step === 'none') { el.date.value = ''; el.time.value = ''; autoDate = ''; }
+    if (step === 'again' && last !== 'again' && !el.date.value) { el.date.value = addDays(todayLocal(), 1); autoDate = el.date.value; }
+    if (step !== 'again' && last === 'again' && autoDate && el.date.value === autoDate) { el.date.value = ''; autoDate = ''; }
+    el.label.textContent = step === 'again' ? 'Call again on' : step === 'required' ? 'Next follow-up date *' : 'Next follow-up date';
+    const hot = st === 'Answered' && out === 'Interested';
+    el.hot.classList.toggle('hidden', !hot); if (!hot) el.hot.querySelector('input').checked = false;
+    last = step;
+  };
+  form.addEventListener('change', sync); sync();
+  return sync;
+}
+const hotRow = (id, checked) => `<label class="check hot-lead hidden" id="${id}-row"><input type="checkbox" name="hot_lead" id="${id}"${checked ? ' checked' : ''}> 🔥 Hot lead <span class="muted small">very likely to buy; shown first in Follow-ups to make</span></label>`;
 
 /** Table of calls, used on the Calls page and on a customer's profile. */
 export function callsTable(rows, { person = true, who = true, empty = 'No calls yet' } = {}) {
   return table([
     { label: 'When', cell: c => `${esc(fmtDT(c.called_at))}<span class="sub">${esc(c.call_no)}</span>` },
     ...(who ? [{ label: 'Customer', cell: c => `<a href="#/customer/${c.customer_id}">${esc(c.customer_name)}</a>${c.customer_kind === 'Lead' ? ' ' + pill('Lead', 'blue').__raw : ''}<span class="sub">${esc(c.phone)}</span>` }] : []),
-    { label: 'Call', cell: c => `${cpill(c.status)} ${cpill(c.outcome)}${c.sale_no ? `<span class="sub"><a href="#/sales?open=${c.sale_id}">${esc(c.sale_no)}</a> · ${esc(inr(c.sale_amount))}</span>` : ''}` },
+    { label: 'Call', cell: c => `${cpill(c.status)} ${cpill(c.outcome)}${hotBadge(c)}${c.sale_no ? `<span class="sub"><a href="#/sales?open=${c.sale_id}">${esc(c.sale_no)}</a> · ${esc(inr(c.sale_amount))}</span>` : ''}` },
     { label: 'Remarks', cell: c => esc(c.remarks || '') },
     { label: 'Follow-up', cell: c => (c.followup_at ? `${esc(fuText(c))}<span class="sub">${c.followup_done_by ? 'Completed' : 'Pending'}</span>` : '') },
     ...(person ? [{ label: 'By', cell: c => esc(c.salesperson_name) }] : []),
@@ -42,16 +81,22 @@ function editCallForm(c, after) {
         <div class="field"><label for="ce-st">Call status *</label><select id="ce-st" name="status">${raw(options([...new Set([...statuses(), c.status])], c.status))}</select></div>
         <div class="field" id="ce-out-f"><label for="ce-out">Call outcome *</label><select id="ce-out" name="outcome">${raw(options([...new Set([...outcomes(), ...(c.outcome ? [c.outcome] : [])])], c.outcome, 'Select'))}</select></div>
       </div>
+      ${raw(hotRow('ce-hot', c.hot_lead))}
       <div class="field"><label for="ce-rem">Discussion remarks</label><textarea id="ce-rem" name="remarks" maxlength="2000">${c.remarks}</textarea></div>
-      <div class="grid2">
-        <div class="field"><label for="ce-fd">Next follow-up date</label><input id="ce-fd" name="followup_date" type="date" value="${c.followup_date}"></div>
+      <div class="grid2" id="ce-fd-row">
+        <div class="field"><label for="ce-fd" id="ce-fd-l">Next follow-up date</label><input id="ce-fd" name="followup_date" type="date" value="${c.followup_date}"></div>
         <div class="field"><label for="ce-ft">Next follow-up time</label><input id="ce-ft" name="followup_time" type="time" value="${c.followup_at && !c.followup_at.endsWith('T00:00') ? c.followup_at.slice(11) : ''}"></div>
       </div></form>`,
     foot: `<button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" form="ce-form">Save call</button>`,
     onMount: (d, close) => {
-      const st = d.querySelector('#ce-st'); const sync = () => d.querySelector('#ce-out-f').classList.toggle('hidden', st.value !== 'Answered');
-      st.addEventListener('change', sync); sync();
-      onSubmit(d.querySelector('#ce-form'), async v => { if (v.status !== 'Answered') delete v.outcome; await api('PATCH', `/api/calls/${c.id}`, v); close(); toast('Call saved'); after(); });
+      const $ = s => d.querySelector(s);
+      wireNextStep($('#ce-form'), { status: () => $('#ce-st').value, outcome: () => $('#ce-out').value, outField: $('#ce-out-f'), dateBlock: [$('#ce-fd-row')],
+        date: $('#ce-fd'), time: $('#ce-ft'), label: $('#ce-fd-l'), hot: $('#ce-hot-row'), keep: true });
+      onSubmit($('#ce-form'), async v => {
+        if (v.status !== 'Answered') delete v.outcome;
+        v.hot_lead = $('#ce-hot').checked;
+        await api('PATCH', `/api/calls/${c.id}`, v); close(); toast('Call saved'); after();
+      });
     },
   });
 }
@@ -74,7 +119,7 @@ export async function renderList(page, { query }) {
     const f = await get('/api/calls/followups' + qs({ salesperson: parseHash().query.salesperson }));
     page.querySelector('#fu').innerHTML = table([
       { label: 'Due', cell: c => `${cpill(c.due)}<span class="sub">${esc(fuText(c))}</span>` },
-      { label: 'Customer', cell: c => `<a href="#/customer/${c.customer_id}">${esc(c.customer_name)}</a>${c.customer_kind === 'Lead' ? ' ' + pill('Lead', 'blue').__raw : ''}<span class="sub">${esc(c.phone)}</span>` },
+      { label: 'Customer', cell: c => `<a href="#/customer/${c.customer_id}">${esc(c.customer_name)}</a>${c.customer_kind === 'Lead' ? ' ' + pill('Lead', 'blue').__raw : ''}${hotBadge(c)}<span class="sub">${esc(c.phone)}</span>` },
       { label: 'Last call', cell: c => `${cpill(c.outcome || c.status)}<span class="sub">${esc(c.remarks || '')}</span>` },
       ...(manager() ? [{ label: 'By', cell: c => esc(c.salesperson_name) }] : []),
       { label: 'Action', cls: 'cell-actions', cell: c => `<button class="btn small primary" type="button" data-call="${esc(c.phone)}" data-name="${esc(c.customer_name)}">Call now</button>` },
@@ -109,25 +154,22 @@ export function callForm({ phone = '', name = '', after = () => {} } = {}) {
       <div id="k-who"></div>
       <fieldset><legend>Call status *</legend><div class="chips">${raw(statuses().map(s => `<label class="chip"><input type="radio" name="status" value="${s}"><span>${s}</span></label>`).join(''))}</div><p></p></fieldset>
       <fieldset id="k-out-f" class="hidden"><legend>Call outcome *</legend><div class="chips">${raw(outcomes().map(s => `<label class="chip"><input type="radio" name="outcome" value="${s}"><span>${s}</span></label>`).join(''))}</div><p></p></fieldset>
+      ${raw(hotRow('k-hot', false))}
       <div class="field"><label for="k-rem">Discussion remarks</label><textarea id="k-rem" name="remarks" maxlength="2000"></textarea></div>
-      <div class="grid2">
+      <div class="grid2" id="k-fd-row">
         <div class="field"><label for="k-fd" id="k-fd-l">Next follow-up date</label><input id="k-fd" name="followup_date" type="date" min="${todayLocal()}"></div>
         <div class="field"><label for="k-ft">Next follow-up time</label><input id="k-ft" name="followup_time" type="time"></div>
       </div>
-      <div class="btn-row"><button class="btn small" type="button" data-fu="1">Tomorrow</button><button class="btn small" type="button" data-fu="3">In 3 days</button><button class="btn small" type="button" data-fu="7">In a week</button></div>
+      <div class="btn-row" id="k-quick"><button class="btn small" type="button" data-fu="1">Tomorrow</button><button class="btn small" type="button" data-fu="3">In 3 days</button><button class="btn small" type="button" data-fu="7">In a week</button></div>
       <details><summary class="muted small">Logging an earlier call?</summary>
         <div class="field top-gap"><label for="k-at">Call date and time</label><input id="k-at" name="called_at" type="datetime-local" max="${todayLocal()}T23:59"><div class="hint">Leave empty for a call made just now.</div></div></details>
     </form>`,
     foot: `<button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" form="call-form" id="k-save">Save call</button>`,
     onMount: (d, close) => {
       const form = d.querySelector('#call-form'); const $ = s => d.querySelector(s);
-      const sync = () => {
-        const st = form.querySelector('input[name=status]:checked')?.value; const out = form.querySelector('input[name=outcome]:checked')?.value;
-        $('#k-out-f').classList.toggle('hidden', st !== 'Answered');
-        $('#k-fd-l').textContent = st === 'Answered' && out === 'Follow-up' ? 'Next follow-up date *' : 'Next follow-up date';
-        $('#k-save').textContent = st === 'Answered' && out === 'Sale' ? 'Save call and record the sale' : 'Save call';
-      };
-      form.addEventListener('change', sync);
+      const st = () => form.querySelector('input[name=status]:checked')?.value; const out = () => form.querySelector('input[name=outcome]:checked')?.value;
+      wireNextStep(form, { status: st, outcome: out, outField: $('#k-out-f'), dateBlock: [$('#k-fd-row'), $('#k-quick')], date: $('#k-fd'), time: $('#k-ft'), label: $('#k-fd-l'), hot: $('#k-hot-row') });
+      form.addEventListener('change', () => { $('#k-save').textContent = st() === 'Answered' && out() === 'Sale' ? 'Save call and record the sale' : 'Save call'; });
       d.querySelectorAll('[data-fu]').forEach(b => b.addEventListener('click', () => { $('#k-fd').value = addDays(todayLocal(), Number(b.dataset.fu)); }));
       const who = debounce(async () => {
         const ph = $('#k-phone').value; const box = $('#k-who');
@@ -150,6 +192,9 @@ export function callForm({ phone = '', name = '', after = () => {} } = {}) {
       onSubmit(form, async v => {
         if (!v.status) throw new Error('Choose the call status');
         if (v.status !== 'Answered') delete v.outcome;
+        if (v.status === 'Answered' && !v.outcome) throw new Error('Choose the call outcome');
+        if (nextStep(v.status, v.outcome) === 'required' && !v.followup_date) throw new Error('Choose the next follow-up date');
+        v.hot_lead = $('#k-hot').checked;
         if (v.called_at) v.called_at = v.called_at.slice(0, 16); else delete v.called_at;
         const call = await api('POST', '/api/calls', { ...v, request_key: key });
         close(); toast(`${call.call_no} saved`); after();

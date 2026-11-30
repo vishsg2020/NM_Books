@@ -3,7 +3,6 @@ import * as dashboard from './pages/dashboard.js';
 import * as sales from './pages/sales.js';
 import * as customers from './pages/customers.js';
 import * as calls from './pages/calls.js';
-import * as visits from './pages/visits.js';
 import * as profit from './pages/profit.js';
 import * as settings from './pages/settings.js';
 import * as dispatch from './pages/dispatch.js';
@@ -37,9 +36,6 @@ const NAV = [
     { path: 'callreport', label: 'Tele-sales report', area: ['calls', 'reports'] },
     { path: 'insights', label: 'Insights', area: 'insights' },
   ] },
-  { group: 'Onsite', items: [
-    { path: 'visits', label: 'Visits', area: 'visits' },
-  ] },
   { group: 'Books', items: [
     { path: 'books', label: 'Book Master', area: 'books' },
     { path: 'inventory', label: 'Stock movements', area: 'stock' },
@@ -55,7 +51,7 @@ const showItem = i => (i.admin ? isAdmin() : canView(i.area)) && (!i.only || sta
 const PAGE_AREA = {
   dashboard: { area: 'dashboard' }, sales: { area: 'sales', edits: true }, customers: { area: 'customers', edits: true }, customer: { area: 'customers', edits: true }, followups: { area: 'customers', edits: true }, insights: { area: 'insights' }, prices: { area: 'prices' }, delivery: { area: 'delivery', edits: true },
   dispatch: { area: ['dispatch', 'reports'], edits: 'dispatch' }, webimport: { area: 'webimport', edits: true }, calls: { area: 'calls', edits: true },
-  callreport: { area: ['calls', 'reports'] }, visits: { area: 'visits', edits: true }, books: { area: 'books', edits: true },
+  callreport: { area: ['calls', 'reports'] }, books: { area: 'books', edits: true },
   inventory: { area: 'stock', edits: true }, profit: { area: 'profit', edits: true }, settings: { admin: true }, users: { admin: true },
 };
 
@@ -69,7 +65,6 @@ const ROUTES = {
   prices: pricelist.render,
   delivery: delivery.render,
   calls: calls.renderList,
-  visits: visits.renderList,
   profit: profit.render,
   settings: settings.render,
   dispatch: dispatch.render,

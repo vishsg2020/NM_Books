@@ -24,7 +24,7 @@ export async function render(page) {
       <div class="ac-desk access-wrap"><table class="access-grid"><thead><tr><th scope="col">Area</th><th scope="col">Admin</th>${raw(roles.map(r => `<th scope="col">${esc(r.name)}</th>`).join(''))}</tr></thead>
       <tbody>${raw(d.areas.map(a => `<tr><th scope="row"><b>${esc(a.name)}</b><span class="sub">${esc(a.note)}</span></th><td><span class="locked">Edit</span></td>${roles.map(r =>
         `<td>${sel(`ac-${r.key}-${a.key}`, `${r.name}: ${a.name}`, g[r.key][a.key], `data-role="${r.key}" data-area="${a.key}"`)}${own(r, a)}</td>`).join('')}</tr>`).join('')
-        + fixed(['Corrections', 'change a saved sale or payment, remove a call or visit, merge customers', 'Admin only.'])
+        + fixed(['Corrections', 'change a saved sale or payment, remove a call, merge customers', 'Admin only.'])
         + fixed(['Users, roles &amp; Settings', 'logins, this page, discounts, charges, theme, lists', 'Admin only. This cannot be given to other roles.']))}</tbody></table></div>
       <div class="ac-phone"><div class="field"><label for="ac-role">Role</label><select id="ac-role">${raw(roles.map(r => `<option value="${r.key}">${esc(r.name)}</option>`).join(''))}</select></div><div id="ac-list"></div>
         <p class="muted small">Corrections, and Users, roles &amp; Settings: Admin only.</p></div>

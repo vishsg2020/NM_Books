@@ -133,6 +133,16 @@ module.exports = (app, { db, perm, customerQuery, queryArgs, ownId = async () =>
       m.last_contact = msg && call ? (msg.at >= call.at ? msg : call) : msg || call;
       for (const k of ['msg_kind', 'msg_at', 'msg_by', 'called_at', 'call_status', 'call_by']) delete m[k];
     }
+    // Bought before (30 Nov 2026): each book or set the person has bought, newest first, with the month of the last order.
+    const bought = new Map();
+    for (const r of await db.all(`SELECT s.customer_id, b.name, MAX(s.sale_date) AS last_date
+        FROM follow_up_members m JOIN sales s ON s.customer_id = m.customer_id AND s.status <> 'Cancelled'
+        JOIN sale_items i ON i.sale_id = s.id JOIN books b ON b.id = i.book_id
+        WHERE m.list_id = ? GROUP BY s.customer_id, b.id, b.name ORDER BY s.customer_id, last_date DESC, b.name`, [id])) {
+      if (!bought.has(r.customer_id)) bought.set(r.customer_id, []);
+      bought.get(r.customer_id).push({ name: r.name, last_date: r.last_date });
+    }
+    for (const m of members) m.bought = bought.get(m.id) || [];
     const counts = {}; for (const m of members) counts[m.status] = (counts[m.status] || 0) + 1;
     const assignees = (await assigneesOf([id])).map(({ list_id, ...a }) => a);
     res.json({ ...list, filters: parse(list.filters_json), filters_json: undefined, members, counts, statuses: STATUSES,

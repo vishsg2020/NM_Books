@@ -1,13 +1,13 @@
-// The common sales entry form for Tele-sales, Online and Onsite.
-import { api, get, esc, html, raw, inr, drawer, onSubmit, options, toast, state, myChannel, todayLocal, uid, debounce, fmtDate, STATES, districtField, wide, canEdit, canView } from '../core.js';
+// Record a sale: Tele-sales, or an Exhibition (saved as an Onsite sale).
+// Since 30 Nov 2026 online orders come in with the monthly uploads and visits to schools and bookstores are not recorded.
+import { api, get, esc, html, raw, inr, drawer, onSubmit, options, toast, state, myChannel, todayLocal, uid, debounce, fmtDate, STATES, districtField, wide, canEdit } from '../core.js';
 
-// The form has four shapes. Tele-sales and Online are orders; Exhibition is a sale at a book fair (saved as an Onsite sale);
-// Visit is a visit to a school or bookstore, opened from the Visits page.
+// The form has two shapes: a Tele-sales order, and an Exhibition sale at a book fair (handed over on the spot).
 const lastFair = () => { try { return localStorage.getItem('nm-last-exhibition') || ''; } catch { return ''; } };
 const keepFair = v => { try { localStorage.setItem('nm-last-exhibition', v); } catch { /* not kept */ } };
 
 
-function channelFields(ch, c, locations = []) {
+function channelFields(ch, c) {
   const phone = (label, required) => `<div class="field"><label for="s-phone">${label}${required ? ' *' : ''}</label><input id="s-phone" name="customer_phone" type="tel" inputmode="tel" maxlength="30" autocomplete="off" value="${esc(c?.phone)}"></div>`;
   if (ch === 'Tele-sales') return `
     <div class="grid2">${phone('Customer contact number', true)}
@@ -19,17 +19,6 @@ function channelFields(ch, c, locations = []) {
       <div class="field" id="s-dist">${districtField(c?.state || 'Kerala', c?.location)}</div>
     </div>
     <div class="grid2"><div class="field"><label for="s-pin">PIN</label><input id="s-pin" name="pin" inputmode="numeric" maxlength="7" autocomplete="off" value="${esc(c?.pin)}"><div class="hint">Needed for delivery. Without it the customer goes to Update needed.</div></div></div>`;
-  if (ch === 'Online') return `
-    <div class="grid2">
-      <div class="field"><label for="s-plat">Platform *</label><select id="s-plat" name="platform">${options(['Website', 'Amazon', 'Flipkart'], '', 'Select')}</select></div>
-      <div class="field"><label for="s-oid">Order ID *</label><input id="s-oid" name="platform_order_id" maxlength="80" autocomplete="off"></div>
-    </div>
-    <div class="grid2">
-      <div class="field"><label for="s-name">Customer name *</label><input id="s-name" name="customer_name" maxlength="150" value="${esc(c?.name)}"></div>
-      ${phone('Customer contact number', false).replace('</div>', '<div class="hint">If available. Links the order to the customer.</div></div>')}
-    </div>
-    <div id="cust-note"></div>
-    <div class="field"><label for="s-addr">Customer address</label><textarea id="s-addr" name="address" maxlength="500">${esc(c?.address)}</textarea><div class="hint">Delivery address, where available.</div></div>`;
   if (ch === 'Exhibition') return `
     <input type="hidden" name="location_type" value="Exhibition">
     <div class="field"><label for="s-ln">Exhibition name *</label><input id="s-ln" name="location_name" maxlength="150" value="${esc(lastFair())}" placeholder="For example: Kochi Book Fair 2026"></div>
@@ -37,45 +26,24 @@ function channelFields(ch, c, locations = []) {
       <div class="field"><label for="s-buyer">Buyer name</label><input id="s-buyer" name="customer_name" maxlength="150"></div>
       ${phone('Buyer contact number', false).replace('</div>', '<div class="hint">Optional. With a name and number, the buyer is saved as a customer.</div></div>')}
     </div>`;
-  return `
-    <div class="field"><label for="s-pick">School or bookstore</label><select id="s-pick" name="location_id">${options(locations.map(l => [l.id, `${l.name} · ${l.type}`]), c?.location_id, 'New school or bookstore')}</select>
-      <div class="hint">Pick a place you have visited before, or leave this and type a new one below.</div></div>
-    <div id="loc-note"></div>
-    <div class="grid2">
-      <div class="field"><label for="s-lt">Location type *</label><select id="s-lt" name="location_type">${options(state.lists.places, '', 'Select')}</select></div>
-      <div class="field"><label for="s-ln">Location name *</label><input id="s-ln" name="location_name" maxlength="150" value="${esc(c?.name)}"></div>
-    </div>
-    <div class="field"><label for="s-addr">Address</label><textarea id="s-addr" name="address" maxlength="500">${esc(c?.address)}</textarea></div>
-    <div class="grid2">
-      <div class="field"><label for="s-cp">Contact person</label><input id="s-cp" name="contact_person" maxlength="100"></div>
-      ${phone('Customer contact number', false)}
-    </div>
-    <div class="grid2">
-      <div class="field"><label for="s-nv">Next visit date</label><input id="s-nv" name="next_visit_date" type="date" min="${todayLocal()}"></div>
-      <div class="field"><label for="s-out">If no books were sold</label><select id="s-out" name="outcome">${options(['No sale', 'Payment collected'], 'No sale')}</select></div>
-    </div>
-    <label class="check"><input type="checkbox" name="handed_over" id="s-ho" checked> Books handed over now</label>
-    <div class="hint" id="s-ho-hint"></div>`;
 }
 
 /** Opens the sale form. `customer` pre-fills the customer block; `after(sale)` runs once the sale is saved. */
-export async function saleForm({ customer = null, after = () => {}, callId = null, startChannel = null } = {}) {
+export async function saleForm({ customer = null, after = () => {}, callId = null } = {}) {
   const fixed = myChannel();
   const books = (await get('/api/books?active=1')).sort((a, b) => a.name.localeCompare(b.name));
   if (!books.length) { toast(canEdit('books') ? 'Add a book in the Book Master first.' : 'There are no active books yet. Ask the Admin to add them.', 'error'); return; }
   const requestKey = uid(); // the same key on a repeated submit, so a double click saves one sale
-  // `channel` is the shape of the form; an Exhibition or a Visit is saved under the Onsite channel.
-  const visitMode = startChannel === 'Onsite';
-  let channel = callId ? 'Tele-sales' : visitMode ? 'Onsite' : fixed === 'Onsite' ? 'Exhibition' : fixed || startChannel || 'Tele-sales';
+  // `channel` is the shape of the form; an Exhibition is saved under the Onsite channel.
+  let channel = callId ? 'Tele-sales' : fixed === 'Onsite' ? 'Exhibition' : 'Tele-sales';
   const charges = state.charges || {};
-  const locations = canView('visits') ? await get('/api/locations') : [];
   let lineSeq = 0;
 
   drawer({
     wide: true,
     title: 'Record a sale',
     body: html`<form id="s-form" novalidate>
-      ${raw(fixed || visitMode ? '' : `<div class="seg" role="radiogroup" aria-label="Sales channel">${['Tele-sales', 'Online', 'Exhibition'].map(c => `<label><input type="radio" name="channel" value="${c}" ${c === channel ? 'checked' : ''}><span>${c}</span></label>`).join('')}</div>`)}
+      ${raw(fixed ? '' : `<div class="seg" role="radiogroup" aria-label="Sales channel">${['Tele-sales', 'Exhibition'].map(c => `<label><input type="radio" name="channel" value="${c}" ${c === channel ? 'checked' : ''}><span>${c}</span></label>`).join('')}</div>`)}
       <div class="grid2">
         <div class="field"><label for="s-date" id="s-date-l">Sales date</label><input id="s-date" name="sale_date" type="date" max="${todayLocal()}" value="${todayLocal()}"></div>
         ${raw(wide() ? `<div class="field"><label for="s-sp">Sales person</label><select id="s-sp" name="salesperson_id">${options(state.people.filter(p => p.active).map(p => [p.id, p.name]), state.me.id)}</select></div>` : '')}
@@ -108,17 +76,17 @@ export async function saleForm({ customer = null, after = () => {}, callId = nul
 
       // ----- price by channel -----
       // A set in a discount group gets its channel's discount on the MRP (Settings → Discounts); everything else sells at MRP.
-      // Flipkart uses the Amazon rate. Exhibition and visits sell at MRP.
-      const priceKey = () => { if (channel === 'Tele-sales') return 'Tele-sales'; if (channel !== 'Online') return null; const pl = $('#s-plat')?.value; return pl === 'Website' ? 'Website' : pl ? 'Amazon' : null; };
+      // An exhibition sells at MRP.
+      const priceKey = () => (channel === 'Tele-sales' ? 'Tele-sales' : null);
       const priceFor = b => { const k = priceKey(); return (k && b.prices && b.prices[k] != null) ? b.prices[k] : b.price; };
-      // When the channel or platform changes, re-price the lines whose price was not typed by hand.
+      // When the channel changes, re-price the lines whose price was not typed by hand.
       const reprice = () => {
         for (const r of lines.querySelectorAll('tr')) {
           const b = books.find(x => String(x.id) === r.querySelector('select').value); const inp = r.querySelector('[data-price]');
           if (b && inp.value === (inp.dataset.auto ?? '')) { inp.value = priceFor(b); inp.dataset.auto = inp.value; }
         }
         const k = priceKey();
-        $('#s-price-hint').textContent = k ? `${k === 'Tele-sales' ? 'WhatsApp' : k === 'Amazon' ? 'Amazon / Flipkart' : 'Website'} discount applied to the sets; single books at MRP.` : 'All books and sets at MRP.';
+        $('#s-price-hint').textContent = k ? 'WhatsApp discount applied to the sets; single books at MRP.' : 'All books and sets at MRP.';
         recalc();
       };
 
@@ -181,52 +149,27 @@ export async function saleForm({ customer = null, after = () => {}, callId = nul
           if (!c) { note.innerHTML = '<div class="notice info">New customer. A customer record is created when you save.</div>'; return; }
           note.innerHTML = `<div class="notice info">${c.kind === 'Lead' ? 'Lead' : 'Existing customer'} <strong>${esc(c.name)}</strong> (${esc(c.code)}) · ${c.total_orders} order${c.total_orders === 1 ? '' : 's'}${c.last_purchase_date ? ', last on ' + esc(fmtDate(c.last_purchase_date)) : ''}${c.outstanding_amount ? ` · <strong>${esc(inr(c.outstanding_amount))} outstanding</strong>` : ''}. This sale is added to their history.</div>`;
           const fill = (sel, v) => { const el = $(sel); if (el && !el.value && v) el.value = v; };
-          fill(channel === 'Onsite' ? '#s-ln' : '#s-name', c.name === 'Name not known' ? '' : c.name); fill('#s-addr', c.address); fill('#s-pin', c.pin);
+          fill('#s-name', c.name === 'Name not known' ? '' : c.name); fill('#s-addr', c.address); fill('#s-pin', c.pin);
           const st = $('#s-state'); // an existing customer's State and District are filled in unless a district was already chosen
           if (st && !$('#s-loc')?.value && (c.state || c.location)) { if (c.state && STATES.includes(c.state)) st.value = c.state; $('#s-dist').innerHTML = districtField(st.value, c.location); }
         } catch { note.innerHTML = ''; }
       }, 350);
 
-      // ----- onsite: pick a saved school or bookstore, or type a new place -----
-      const wireLocation = () => {
-        const pick = $('#s-pick'); const type = $('#s-lt');
-        const apply = () => {
-          const l = locations.find(x => String(x.id) === pick.value);
-          const set = (sel, v) => { const el = $(sel); if (el) el.value = v || ''; };
-          if (l) { set('#s-lt', l.type); set('#s-ln', l.name); set('#s-addr', l.address); set('#s-cp', l.contact_person); set('#s-phone', l.phone); }
-          for (const sel of ['#s-lt', '#s-ln']) $(sel).disabled = !!l; // the saved place keeps its name and type
-          $('#loc-note').innerHTML = l ? `<div class="notice info"><strong>${esc(l.name)}</strong> · ${l.visits} earlier visit${l.visits === 1 ? '' : 's'}${l.last_visit ? ', last on ' + esc(fmtDate(l.last_visit)) : ''}${l.outstanding ? ` · <strong>${esc(inr(l.outstanding))} outstanding</strong>. Open the order from Sales to record a payment.` : ''}</div>` : '';
-        };
-        pick.addEventListener('change', apply); type.addEventListener('change', apply); apply();
-      };
-
       // ----- channel-specific block -----
       const setChannel = ch => {
         channel = ch;
-        $('#s-channel').innerHTML = channelFields(ch, customer, locations);
-        const onsite = ch === 'Onsite'; const fair = ch === 'Exhibition';
-        d.querySelector('#drawer-title').textContent = onsite ? 'Record a visit' : 'Record a sale';
-        d.querySelector('button[form=s-form]').textContent = onsite ? 'Save visit' : 'Save sale';
-        $('#s-books-hint').textContent = onsite ? 'Leave this empty if nothing was sold on the visit.' : fair ? 'The books are handed over now: stock is deducted as soon as you save.' : '';
-        $('#s-due-hint').textContent = onsite ? 'Needed when a balance remains.' : 'For any balance.';
-        d.querySelector('.gift-f')?.classList.toggle('hidden', onsite || fair); // handed over in person: no parcel
+        $('#s-channel').innerHTML = channelFields(ch, customer);
+        const fair = ch === 'Exhibition';
+        $('#s-books-hint').textContent = fair ? 'The books are handed over now: stock is deducted as soon as you save.' : '';
+        d.querySelector('.gift-f')?.classList.toggle('hidden', fair); // handed over in person: no parcel
         // A tele-sales order and an exhibition sale have no due date.
         $('#s-due-f').classList.toggle('hidden', ch === 'Tele-sales' || fair); if (ch === 'Tele-sales' || fair) $('#s-due').value = '';
         $('#s-charges').classList.toggle('hidden', ch !== 'Tele-sales');
-        if (onsite) wireLocation();
-        $('#s-cust-legend').textContent = onsite ? 'Visit location' : fair ? 'Exhibition' : 'Customer';
-        $('#s-date-l').textContent = onsite ? 'Visit date' : 'Sales date';
-        $('#s-recv-l').textContent = onsite ? 'Advance payment' : 'Amount received';
+        $('#s-cust-legend').textContent = fair ? 'Exhibition' : 'Customer';
         $('#s-pm').innerHTML = options(state.lists.payment_methods.filter(m => !fair || m !== 'COD'), '', 'Select');
         $('#s-state')?.addEventListener('change', e => { $('#s-dist').innerHTML = districtField(e.target.value, ''); });
-        if (ch === 'Tele-sales' || ch === 'Online') $('#s-phone')?.addEventListener('input', lookup);
-        const ho = $('#s-ho');
-        if (ho) {
-          const hint = () => { $('#s-ho-hint').textContent = ho.checked ? 'Stock is deducted as soon as you save.' : 'Saved as an order: stock is reserved now and deducted when it is dispatched.'; };
-          ho.addEventListener('change', hint); hint();
-        }
-        if (customer?.phone && !onsite && !fair) lookup();
-        $('#s-plat')?.addEventListener('change', reprice);
+        if (ch === 'Tele-sales') $('#s-phone')?.addEventListener('input', lookup);
+        if (customer?.phone && !fair) lookup();
         reprice();
       };
       form.querySelectorAll('input[name=channel]').forEach(r => r.addEventListener('change', () => setChannel(r.value)));
@@ -236,13 +179,9 @@ export async function saleForm({ customer = null, after = () => {}, callId = nul
       onSubmit(form, async v => {
         const items = rows().map(r => ({ book_id: r.querySelector('select').value, qty: r.querySelector('[data-qty]').value, unit_price: r.querySelector('[data-price]').value }))
           .filter(i => i.book_id);
-        if (!items.length && channel === 'Onsite') { // a visit where nothing was sold
-          const visit = await api('POST', '/api/visits', { ...v, request_key: requestKey });
-          close(); toast(`${visit.visit_no} saved`); after(null, visit); return;
-        }
         if (!items.length) throw new Error('Select at least one book');
-        const onsite = channel === 'Onsite' || channel === 'Exhibition';
-        const body = { ...v, channel: onsite ? 'Onsite' : channel, items, request_key: requestKey, call_id: callId || undefined, gift_pack: !onsite && !!v.gift_pack };
+        const fair = channel === 'Exhibition';
+        const body = { ...v, channel: fair ? 'Onsite' : channel, items, request_key: requestKey, call_id: callId || undefined, gift_pack: !fair && !!v.gift_pack };
         if (channel === 'Tele-sales') { body.delivery_charge = Number(form.dataset.delivery) || 0; body.cod_charge = Number(form.dataset.cod) || 0; }
         if (channel === 'Exhibition') { body.handed_over = true; if (v.location_name) keepFair(v.location_name.trim()); }
         const sale = await api('POST', '/api/sales', body);

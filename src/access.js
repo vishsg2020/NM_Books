@@ -4,7 +4,7 @@
 //
 // Whose records a person sees stays fixed by role ("own only"): Tele-sales, Online and Onsite their own channel's sales
 // and figures, Dispatch the orders not yet completed. Admin and Report Viewer see all records, like the Manager.
-// Two things are never in the grid: Corrections (change a saved sale or payment, remove a call or visit, merge
+// Two things are never in the grid: Corrections (change a saved sale or payment, remove a call, merge
 // customers) and Users, roles & Settings. Both are Admin only.
 const { HttpError, bad } = require('./util');
 const { read, write } = require('./settings');
@@ -24,7 +24,6 @@ const AREAS = [
   { key: 'customers', name: 'Customers', note: 'list, edit, Update needed' },
   { key: 'webimport', name: 'Website orders', note: 'monthly website file upload' },
   { key: 'calls', name: 'Calls', note: 'calls, follow-ups, tele-sales report' },
-  { key: 'visits', name: 'Visits', note: 'schools and bookstores' },
   { key: 'books', name: 'Book Master', note: 'books, sets, prices, discount groups' },
   { key: 'stock', name: 'Stock', note: 'stock movements, opening stock' },
   { key: 'profit', name: 'Costs & profit', note: 'costs per book, profit (hidden from the menu now)' },
@@ -35,10 +34,10 @@ const AREAS = [
 // Today's access (before roles could be changed), plus the Report Viewer; Insights (27 Nov 2026) for Manager, Tele-sales
 // and Report Viewer; Delivery check (27 Nov 2026) for Manager and Dispatch, Report Viewer to read. Admin always has everything.
 const DEFAULTS = {
-  manager: { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', visits: 'edit', books: 'view', stock: 'view', profit: 'view', reports: 'view', insights: 'view', prices: 'view' },
+  manager: { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', books: 'view', stock: 'view', profit: 'view', reports: 'view', insights: 'view', prices: 'view' },
   telesales: { dashboard: 'view', sales: 'edit', customers: 'edit', calls: 'edit', books: 'view', insights: 'view', prices: 'view' },
   online: { dashboard: 'view', sales: 'edit', customers: 'edit', webimport: 'edit', books: 'view', prices: 'view' },
-  onsite: { dashboard: 'view', sales: 'edit', customers: 'edit', visits: 'edit', books: 'view', prices: 'view' },
+  onsite: { dashboard: 'view', sales: 'edit', customers: 'edit', books: 'view', prices: 'view' },
   dispatch: { dashboard: 'view', sales: 'view', dispatch: 'edit', delivery: 'edit', books: 'view' },
   viewer: { dashboard: 'view', reports: 'view', insights: 'view', prices: 'view', delivery: 'view' },
 };

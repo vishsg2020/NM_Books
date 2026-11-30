@@ -13,6 +13,8 @@ const fetchJson = (c, method, url, body) => c.send(method, url, body); // a raw 
 const stock = async id => { const b = (await A.get(`/api/books/${id}`)).data; return [b.on_hand, b.reserved, b.available]; };
 
 test.before(async () => {
+  // These tests build the Online and school/bookstore sales the app took before 30 Nov 2026 (now uploads only, and no visits).
+  require('../src/routes/sales-create').allowOld(true);
   ({ db, base, stop } = await startApp());
   await A.login('a@x.in');
 });
@@ -331,7 +333,8 @@ test('tele-sales calls: every call is recorded, a new number becomes a lead, fol
   const prof = (await M.get(`/api/customers/${c1.customer_id}`)).data;
   assert.equal(prof.kind, 'Customer'); assert.equal(prof.calls.length, 3); assert.equal(prof.calls[0].sale_id, s.id); assert.equal(prof.total_orders, 1);
   // an existing customer who is called stays a customer
-  const c4 = ok(await T.post('/api/calls', { phone: '9847012345', status: 'Answered', outcome: 'Interested' }));
+  const c4 = ok(await T.post('/api/calls', { phone: '9847012345', status: 'Answered', outcome: 'Interested', followup_date: '2026-11-20', hot_lead: true }));
+  assert.equal(c4.hot_lead, 1); assert.equal((await T.get('/api/calls/followups')).data.rows[0].id, c4.id); // a hot lead comes first
   assert.equal(c4.customer_kind, 'Customer'); assert.equal(c4.customer_name, 'Lakshmi Nair');
   // who sees what
   assert.equal((await T.get('/api/calls')).data.rows.length, 4);
@@ -365,44 +368,27 @@ test('tele-sales report: day, week and month come from the same call and sale re
   assert.equal((await T.get('/api/calls/report?date_from=2026-11-30&date_to=2026-11-01')).status, 400);
 });
 
-test('onsite visits: a visit is saved with or without a sale, locations are reused, next visits are tracked', async () => {
-  assert.equal((await T.post('/api/visits', { location_type: 'School', location_name: 'X' })).status, 403);
-  // a visit where nothing was sold, to a school with no phone number
-  const v1 = ok(await S.post('/api/visits', { location_type: 'School', location_name: 'Hill View School', address: 'Hill Road', contact_person: 'Mr Thomas', remarks: 'Principal away', next_visit_date: '2026-11-20', request_key: 'v-1' }));
-  assert.match(v1.visit_no, /^V-\d{6}$/); assert.equal(v1.outcome, 'No sale'); assert.equal(v1.sale_id, null); assert.ok(v1.customer_id);
-  assert.equal((await S.post('/api/visits', { location_type: 'School', location_name: 'Hill View School', request_key: 'v-1' })).data.id, v1.id); // double click
-  assert.equal((await S.post('/api/visits', { location_name: 'No type' })).status, 400);
-  assert.equal((await S.post('/api/visits', { location_type: 'School', location_name: 'Y', next_visit_date: '2026-11-01' })).status, 400);
-  let due = (await S.get('/api/visits/due')).data.rows;
-  assert.equal(due.length, 2); // this one, and St Mary's from the earlier onsite sale (next visit 1 Dec)
-  assert.ok(due.some(d => d.location_name === 'Hill View School' && d.due === 'Upcoming'));
-  // the school is now a saved location; the second visit picks it and sells books
-  const locs = (await S.get('/api/locations')).data;
-  const hill = locs.find(l => l.name === 'Hill View School');
-  assert.equal(hill.id, v1.customer_id); assert.equal(hill.contact_person, 'Mr Thomas'); assert.equal(hill.visits, 1);
+test('onsite: visits are gone (30 Nov 2026); an older school sale stays on the school\'s record; exhibitions as before', async () => {
+  for (const url of ['/api/visits', '/api/visits/due', '/api/locations']) assert.equal((await M.get(url)).status, 404);
+  assert.equal((await S.post('/api/visits', { location_type: 'School', location_name: 'X' })).status, 404);
   const before = await stock(maam.id);
-  const sale = ok(await S.post('/api/sales', { location_id: hill.id, items: [{ book_id: maam.id, qty: 4 }], payment_method: 'Cash', amount_received: 500, due_date: '2026-12-01' }));
-  assert.equal(sale.customer_id, hill.id); assert.equal(sale.location_name, 'Hill View School'); assert.equal(sale.location_type, 'School'); assert.equal(sale.contact_person, 'Mr Thomas'); assert.equal(sale.address, 'Hill Road');
+  const sale = ok(await S.post('/api/sales', { location_type: 'School', location_name: 'Hill View School', address: 'Hill Road', contact_person: 'Mr Thomas', items: [{ book_id: maam.id, qty: 4 }], payment_method: 'Cash', amount_received: 500, due_date: '2026-12-01' }));
+  assert.equal(sale.location_name, 'Hill View School'); assert.equal(sale.location_type, 'School'); assert.equal(sale.contact_person, 'Mr Thomas'); assert.equal(sale.address, 'Hill Road');
   assert.deepEqual(await stock(maam.id), [before[0] - 4, before[1], before[2] - 4]);
   // typing the same school again (no phone) reuses the record instead of making a second one
-  const v3 = ok(await S.post('/api/visits', { location_type: 'School', location_name: 'hill view school', outcome: 'Payment collected' }));
-  assert.equal(v3.customer_id, hill.id);
-  assert.equal((await S.get('/api/locations')).data.filter(l => l.name.toLowerCase() === 'hill view school').length, 1);
-  const prof = (await M.get(`/api/customers/${hill.id}`)).data;
-  assert.equal(prof.visits.length, 3); assert.equal(prof.visits[1].outcome, 'Sale'); assert.equal(prof.visits[1].sale_id, sale.id); assert.equal(prof.total_orders, 1);
-  // visiting again completed the visit that was due
-  assert.ok(!(await S.get('/api/visits/due')).data.rows.some(d => d.location_name === 'Hill View School'));
+  const again = ok(await S.post('/api/sales', { location_type: 'School', location_name: 'hill view school', items: [{ book_id: maam.id, qty: 1 }], payment_method: 'Cash', amount_received: 260 }));
+  assert.equal(again.customer_id, sale.customer_id);
+  const prof = (await M.get(`/api/customers/${sale.customer_id}`)).data;
+  assert.equal(prof.visits, undefined); assert.equal(prof.total_orders, 2);
+  assert.equal((await db.get('SELECT COUNT(*) AS n FROM visits')).n, 0); // a school sale no longer writes a visit
   // an exhibition is an event, not a customer: a walk-in sale creates no customer named after it
   const ex = ok(await S.post('/api/sales', { location_type: 'Exhibition', location_name: 'Town Book Fair', customer_phone: '9222200001', items: [{ book_id: maam.id, qty: 1 }], payment_method: 'Cash', amount_received: 260 }));
   assert.equal(ex.customer_id, null); assert.equal(ex.customer_name, 'Town Book Fair');
   const ex2 = ok(await S.post('/api/sales', { location_type: 'Exhibition', location_name: 'Town Book Fair', customer_name: 'Fair Buyer', customer_phone: '9222200001', items: [{ book_id: maam.id, qty: 1 }], payment_method: 'Cash', amount_received: 260 }));
   assert.equal((await M.get(`/api/customers/${ex2.customer_id}`)).data.name, 'Fair Buyer');
-  // an exhibition is a sale only: handed over at once, no visit row, no next visit, and no due date needed for a balance
-  assert.equal((await M.get('/api/visits?q=Town')).data.rows.length, 0);
+  // an exhibition is a sale only: handed over at once, no next visit, and no due date needed for a balance
   const ex3 = ok(await S.post('/api/sales', { location_type: 'Exhibition', location_name: 'Town Book Fair', next_visit_date: '2026-12-01', handed_over: false, items: [{ book_id: maam.id, qty: 1 }], amount_received: 0 }));
   assert.equal(ex3.status, 'Completed'); assert.equal(ex3.next_visit_date, null); assert.equal(ex3.channel, 'Onsite'); assert.equal(ex3.location_type, 'Exhibition');
-  assert.equal((await S.post('/api/visits', { location_type: 'Exhibition', location_name: 'Town Book Fair' })).status, 400);
-  assert.equal((await M.get('/api/visits?outcome=No%20sale')).data.rows.length, 1);
 });
 
 test('customer filters: repeat customers, bought one set but not another, and the Google Contacts file', async () => {
@@ -516,8 +502,6 @@ test('Admin can change the dropdown lists and the cost rules; the app uses them 
   ok(await T.post(`/api/sales/${s.id}/payments`, { amount: 50, method: 'Cheque' }));
   assert.equal((await T.post(`/api/sales/${s.id}/payments`, { amount: 10, method: 'Barter' })).status, 400);
   assert.equal(ok(await T.post('/api/calls', { phone: '9888800001', status: 'Call Back Later' })).outcome, null);
-  const v = ok(await S.post('/api/visits', { location_type: 'Mall', location_name: 'City Mall Stall' }));
-  assert.ok(v.customer_id); assert.ok((await S.get('/api/locations')).data.some(l => l.name === 'City Mall Stall' && l.type === 'Mall'));
   // cost rules: take the ad cost out of tele-sales and the profit per copy goes up by exactly that
   const pid = (await M.get('/api/profit')).data.rows.find(x => x.sku === 'PF-1');
   assert.equal((await put(M, '/api/settings/cost-rules', {})).status, 403);
@@ -575,15 +559,6 @@ test('Admin can correct a saved sale, a payment, a call and a visit; stock and t
   assert.equal((await T.send('DELETE', `/api/calls/${c2.id}`, { reason: 'x' })).status, 403);
   ok(await A.send('DELETE', `/api/calls/${c2.id}`, { reason: 'Logged twice' }), 200);
   assert.ok((await T.get('/api/calls/followups')).data.rows.some(r => r.id === c1.id));
-  // a visit: change it, then remove it; a visit with a sale cannot be removed
-  const v = ok(await S.post('/api/visits', { location_type: 'School', location_name: 'Edit Test School', next_visit_date: '2026-11-30' }));
-  ok(await A.send('PATCH', `/api/visits/${v.id}`, { reason: 'Wrong date', remarks: 'Met the head', next_visit_date: '2026-12-05', outcome: 'Payment collected' }), 200);
-  const row = (await M.get('/api/visits?q=Edit%20Test')).data.rows[0];
-  assert.equal(row.remarks, 'Met the head'); assert.equal(row.next_visit_date, '2026-12-05'); assert.equal(row.outcome, 'Payment collected');
-  ok(await A.send('DELETE', `/api/visits/${v.id}`, { reason: 'Entered by mistake' }), 200);
-  assert.equal((await M.get('/api/visits?q=Edit%20Test')).data.rows.length, 0);
-  const withSale = (await M.get('/api/visits?outcome=Sale')).data.rows[0];
-  assert.equal((await A.send('DELETE', `/api/visits/${withSale.id}`, { reason: 'x' })).status, 422);
 });
 
 test('dispatch report: form history and orders dispatched in the app are added up by day and month', async () => {

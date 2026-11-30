@@ -8,19 +8,34 @@ const { bad, notFound, forbidden, str, date, oneOf, idParam, isValidDate, isVali
 
 const STATUSES = ['Answered', 'Not Answered', 'Busy', 'Switched Off', 'Wrong Number'];
 const OUTCOMES = ['Interested', 'Not Interested', 'Follow-up', 'Sale'];
+/**
+ * What comes after a call (30 Nov 2026): 'none' — no next date (Wrong Number; Answered and Not Interested or Sale);
+ * 'required' — a date is needed (Answered and Follow-up or Interested); 'again' — not reached, call again (the form
+ * fills in tomorrow, which can be changed or cleared); 'optional' — any other outcome added in Settings.
+ */
+function nextStep(status, outcome) {
+  if (status === 'Wrong Number') return 'none';
+  if (status !== 'Answered') return 'again';
+  if (outcome === 'Not Interested' || outcome === 'Sale') return 'none';
+  if (outcome === 'Follow-up' || outcome === 'Interested') return 'required';
+  return 'optional';
+}
+const truthy = v => v === true || v === 1 || v === '1' || v === 'on' || v === 'true';
 const PERIOD = { day: 'call_date', week: `to_char(date_trunc('week', call_date::date), 'YYYY-MM-DD')`, month: 'substr(call_date, 1, 7)' };
 const SALE_PERIOD = { day: 's.sale_date', week: `to_char(date_trunc('week', s.sale_date::date), 'YYYY-MM-DD')`, month: 'substr(s.sale_date, 1, 7)' };
 const PAY_PERIOD = { day: 'p.paid_on', week: `to_char(date_trunc('week', p.paid_on::date), 'YYYY-MM-DD')`, month: 'substr(p.paid_on, 1, 7)' };
 
 const LIST = `c.id, c.call_no, c.called_at, c.call_date, c.salesperson_id, u.name AS salesperson_name, c.customer_id, cu.name AS customer_name, cu.phone, cu.kind AS customer_kind,
-  c.status, c.outcome, c.remarks, c.followup_at, c.followup_date, c.followup_done_by, c.sale_id, s.sale_no, s.total_amount AS sale_amount`;
+  c.status, c.outcome, c.hot_lead, c.remarks, c.followup_at, c.followup_date, c.followup_done_by, c.sale_id, s.sale_no, s.total_amount AS sale_amount`;
 const FROM = `FROM calls c JOIN users u ON u.id = c.salesperson_id JOIN customers cu ON cu.id = c.customer_id LEFT JOIN sales s ON s.id = c.sale_id`;
 
 module.exports = (app, { db, perm }) => {
   const isManager = u => isWide(u.role); // Admin, Manager, Report Viewer: every record
 
-  function followup(b, outcome) {
-    const d = date(b.followup_date, { name: 'Next follow-up date', required: outcome === 'Follow-up' });
+  function followup(b, status, outcome) {
+    const step = nextStep(status, outcome);
+    if (step === 'none') return [null, null];
+    const d = date(b.followup_date, { name: 'Next follow-up date', required: step === 'required' });
     if (!d) return [null, null];
     const t = b.followup_time === undefined || b.followup_time === null || b.followup_time === '' ? '00:00' : b.followup_time;
     if (!isValidTime(t)) throw bad('Next follow-up time is not valid', { field: 'Next follow-up time' });
@@ -55,7 +70,7 @@ module.exports = (app, { db, perm }) => {
     if (!isManager(req.user)) { who = 'AND c.salesperson_id = @sp'; p.sp = req.user.id; }
     else if (req.query.salesperson) { who = 'AND c.salesperson_id = @sp'; p.sp = idParam(req.query.salesperson); }
     const rows = await db.all(`SELECT ${LIST}, CASE WHEN c.followup_date < @today THEN 'Overdue' WHEN c.followup_date = @today THEN 'Today' ELSE 'Upcoming' END AS due
-      ${FROM} WHERE c.followup_date IS NOT NULL AND c.followup_done_by IS NULL ${who} ORDER BY c.followup_at, c.id LIMIT 300`, p);
+      ${FROM} WHERE c.followup_date IS NOT NULL AND c.followup_done_by IS NULL ${who} ORDER BY c.hot_lead DESC, c.followup_at, c.id LIMIT 300`, p);
     res.json({ today: p.today, rows });
   });
 
@@ -117,15 +132,16 @@ module.exports = (app, { db, perm }) => {
       if (b.called_at > calledAt) throw bad('The call time cannot be in the future', { field: 'Call date and time' });
       calledAt = b.called_at;
     }
-    const [fAt, fDate] = followup(b, outcome);
+    const [fAt, fDate] = followup(b, status, outcome);
+    const hot = status === 'Answered' && outcome === 'Interested' && truthy(b.hot_lead) ? 1 : 0;
     if (fDate && fDate < calledAt.slice(0, 10)) throw bad('The follow-up date is before the call', { field: 'Next follow-up date' });
     const id = await db.tx(async t => {
       // The person called is a customer if they have bought, otherwise a lead (created here when new).
       const cust = await findOrCreateCustomer(t, { name: name || 'Name not known', phone, kind: 'Lead', source: 'Calls' });
       if (name && cust.created === false) await t.run(`UPDATE customers SET name = ? WHERE id = ? AND name = 'Name not known'`, [name, cust.id]);
       const { n } = await t.get(`SELECT nextval('call_number_seq') AS n`);
-      const c = await t.get(`INSERT INTO calls (call_no, called_at, call_date, salesperson_id, customer_id, status, outcome, remarks, followup_at, followup_date, request_key)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, ['CL-' + String(n).padStart(6, '0'), calledAt, calledAt.slice(0, 10), me.id, cust.id, status, outcome, remarks, fAt, fDate, requestKey]);
+      const c = await t.get(`INSERT INTO calls (call_no, called_at, call_date, salesperson_id, customer_id, status, outcome, hot_lead, remarks, followup_at, followup_date, request_key)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, ['CL-' + String(n).padStart(6, '0'), calledAt, calledAt.slice(0, 10), me.id, cust.id, status, outcome, hot, remarks, fAt, fDate, requestKey]);
       // Calling the person again completes any follow-up that was waiting for them.
       await t.run('UPDATE calls SET followup_done_by = ?, updated_at = now_iso() WHERE customer_id = ? AND id <> ? AND followup_date IS NOT NULL AND followup_done_by IS NULL', [c.id, cust.id, c.id]);
       // In the customer's open follow-up lists: an answered call is "Contacted", any other "No answer" (never moving them back).
@@ -137,7 +153,7 @@ module.exports = (app, { db, perm }) => {
 
   // ── Correct a call: your own on the same day; Manager and Admin any time ─
   app.patch('/api/calls/:id', perm('calls'), async (req, res) => {
-    const before = await db.get('SELECT id, salesperson_id, call_date, status, outcome, remarks, followup_at, followup_date, followup_done_by FROM calls WHERE id = ?', [idParam(req.params.id)]);
+    const before = await db.get('SELECT id, salesperson_id, call_date, status, outcome, hot_lead, remarks, followup_at, followup_date, followup_done_by FROM calls WHERE id = ?', [idParam(req.params.id)]);
     if (!before) throw notFound('Call');
     if (!isManager(req.user)) {
       if (before.salesperson_id !== req.user.id) throw forbidden();
@@ -148,17 +164,21 @@ module.exports = (app, { db, perm }) => {
     if (next.status !== 'Answered') next.outcome = null;
     else if (b.outcome !== undefined || !next.outcome) next.outcome = oneOf(b.outcome, lists.call_outcomes, { required: true, name: 'Call outcome' });
     if (b.remarks !== undefined) next.remarks = str(b.remarks, { name: 'Discussion remarks', max: 2000 });
-    if (b.followup_date !== undefined || next.outcome === 'Follow-up') {
+    // The next date follows the status and outcome; it is checked again when any of the three changes.
+    const changed = (b.status !== undefined && next.status !== before.status) || next.outcome !== before.outcome;
+    if (b.followup_date !== undefined || changed || nextStep(next.status, next.outcome) === 'none') {
       const src = b.followup_date !== undefined ? b : { followup_date: before.followup_date, followup_time: before.followup_at ? before.followup_at.slice(11) : '' };
-      [next.followup_at, next.followup_date] = followup(src, next.outcome);
+      [next.followup_at, next.followup_date] = followup(src, next.status, next.outcome);
       if (!next.followup_date) next.followup_done_by = null;
     }
+    if (b.hot_lead !== undefined) next.hot_lead = truthy(b.hot_lead) ? 1 : 0;
+    if (!(next.status === 'Answered' && next.outcome === 'Interested')) next.hot_lead = 0;
     await db.tx(async t => {
-      await t.run('UPDATE calls SET status = ?, outcome = ?, remarks = ?, followup_at = ?, followup_date = ?, followup_done_by = ?, updated_at = now_iso() WHERE id = ?',
-        [next.status, next.outcome, next.remarks, next.followup_at, next.followup_date, next.followup_done_by, before.id]);
+      await t.run('UPDATE calls SET status = ?, outcome = ?, hot_lead = ?, remarks = ?, followup_at = ?, followup_date = ?, followup_done_by = ?, updated_at = now_iso() WHERE id = ?',
+        [next.status, next.outcome, next.hot_lead, next.remarks, next.followup_at, next.followup_date, next.followup_done_by, before.id]);
       await audit(t, req.user, 'call', before.id, 'updated', before, next);
     });
     res.json({ ...(await db.get(`SELECT ${LIST} ${FROM} WHERE c.id = ?`, [before.id])), history: await history(db, 'call', before.id) });
   });
 };
-module.exports.CALL_LIST = LIST; module.exports.CALL_FROM = FROM;
+module.exports.CALL_LIST = LIST; module.exports.CALL_FROM = FROM; module.exports.nextStep = nextStep;

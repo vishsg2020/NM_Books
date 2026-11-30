@@ -230,7 +230,7 @@ async function sampleData(t, list, by) {
     [2, -3, 'Tele-sales', items([bk(2), 2]), 'Confirmed', 0, 'COD', {}],
     [3, -5, 'Online', items([pack || bk(3), 2]), 'Delivered', 'all', 'UPI', { dispatched: -4, platform: 'Website', platform_order_id: 'WEB-PRACTICE-1' }],
     [4, -1, 'Tele-sales', items([bk(0), 1]), 'Packing', 100, 'UPI', {}],
-    [8, -12, 'Onsite', items([bk(1), 10]), 'Completed', 1500, 'Cash', { location_type: 'School', location_name: "St. Mary's Sunday School", due: 10 }],
+    [8, -12, 'Onsite', items([bk(1), 10]), 'Completed', 'all', 'Cash', { location_type: 'Exhibition', location_name: 'Kochi Book Fair (practice)' }],
     [5, -15, 'Online', items([bk(3), 1]), 'Delivered', 'all', 'UPI', { dispatched: -14, platform: 'Amazon', platform_order_id: 'AMZ-PRACTICE-1' }],
     [6, -40, 'Tele-sales', items([bk(0), 1]), 'Delivered', 'all', 'UPI', { dispatched: -38 }],
     [7, 0, 'Tele-sales', items([bk(1), 1], pack ? [pack, 1] : [bk(2), 1]), 'Confirmed', 0, 'UPI', {}],
@@ -265,12 +265,12 @@ async function sampleData(t, list, by) {
   for (const [ci, d, hm, status, outcome, remarks, fup, saleIdx] of [
     [9, -2, '10:30', 'Answered', 'Interested', 'Asked about the set for a 6-year-old. Call back after payday.', 2, null],
     [2, -3, '11:15', 'Answered', 'Sale', 'Ordered 2 books, pays on delivery.', null, 2],
-    [6, -1, '15:40', 'Not Answered', null, null, null, null],
+    [6, -1, '15:40', 'Not Answered', null, null, 0, null],
     [7, 0, '10:05', 'Answered', 'Follow-up', 'Wants to see the bundle price on WhatsApp.', 0, null],
   ]) {
     const { n } = await t.get(`SELECT nextval('call_number_seq') AS n`);
-    await t.run(`INSERT INTO calls (call_no, called_at, call_date, salesperson_id, customer_id, status, outcome, remarks, followup_at, followup_date, sale_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`, ['CL-' + String(n).padStart(6, '0'), at(d, hm), day(d), tele, cust[ci].id, status, outcome, remarks,
+    await t.run(`INSERT INTO calls (call_no, called_at, call_date, salesperson_id, customer_id, status, outcome, hot_lead, remarks, followup_at, followup_date, sale_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, ['CL-' + String(n).padStart(6, '0'), at(d, hm), day(d), tele, cust[ci].id, status, outcome, outcome === 'Interested' ? 1 : 0, remarks,
       fup === null ? null : `${day(fup)}T00:00`, fup === null ? null : day(fup), saleIdx === null ? null : saleIds[saleIdx]]);
   }
   // A follow-up list, and two feedback answers (one agreed for the website).

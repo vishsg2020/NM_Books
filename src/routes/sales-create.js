@@ -1,15 +1,18 @@
 'use strict';
-// POST /api/sales — the common sales entry for Tele-sales, Online and Onsite.
+// POST /api/sales — Record a sale: Tele-sales, or an Exhibition (saved under the Onsite channel).
+// Since 30 Nov 2026 online orders (Website, Amazon, Flipkart) come in only by the monthly uploads, and visits to schools and
+// bookstores are no longer recorded. The older entries stay readable; `allowOld(true)` lets the long-standing tests build them.
 const { CHANNEL_OF } = require('../auth');
 const { isWide } = require('../access');
 const { audit } = require('../audit');
 const { moveStock, saleStock } = require('../stock');
 const { findOrCreateCustomer, CUSTOMER_TYPES } = require('./customers');
-const { resolveLocation, recordVisit, readLocation } = require('./visits');
+const { resolveLocation, readLocation } = require('../places');
 const { getLists } = require('../settings');
 const P = require('../prices');
 
 const MAX_CHARGE = 10000;
+let oldEntries = false; // tests only: the Online and school/bookstore entries from before 30 Nov 2026
 const { bad, forbidden, conflict, str, int, money, date, oneOf, bool, idParam, today, inr } = require('../util');
 
 module.exports = (app, { db, load, perm }) => {
@@ -25,6 +28,7 @@ module.exports = (app, { db, load, perm }) => {
 
     const channel = CHANNEL_OF[me.role] || oneOf(b.channel, CHANNELS, { required: true, name: 'Sales channel' });
     if (b.channel && b.channel !== channel) throw forbidden();
+    if (channel === 'Online' && !oldEntries) throw bad('Online orders are not typed in. They come in with the monthly Website, Amazon and Flipkart uploads.', { field: 'Sales channel' });
     const dateName = channel === 'Onsite' ? 'Visit date' : 'Sales date';
     const saleDate = date(b.sale_date, { name: dateName }) || today();
     if (saleDate > today()) throw bad(`The ${dateName.toLowerCase()} cannot be in the future`, { field: dateName });
@@ -45,6 +49,7 @@ module.exports = (app, { db, load, perm }) => {
     } else if (channel === 'Onsite') {
       // The school or bookstore: picked from the saved list, or typed in for a new one.
       loc = await readLocation(db, b);
+      if (loc.type !== 'Exhibition' && !oldEntries) throw bad('Record a sale at an exhibition here. Visits to schools and bookstores are no longer recorded.', { field: 'Location type' });
       f.location_type = loc.type; f.location_name = loc.name; f.contact_person = loc.contact_person;
       // An exhibition sale is handed over on the spot and has no next visit.
       f.next_visit_date = loc.type === 'Exhibition' ? null : date(b.next_visit_date, { name: 'Next visit date' });
@@ -141,10 +146,6 @@ module.exports = (app, { db, load, perm }) => {
           await t.run('INSERT INTO payments (sale_id, amount, method, paid_on, note, user_id) VALUES (?,?,?,?,?,?)',
             [s.id, received, method, saleDate, channel === 'Onsite' ? 'Advance payment' : 'Received with the order', me.id]);
         }
-        // An onsite sale is also a visit: it appears in the visit list and completes any visit that was due.
-        // (An exhibition is a sale only: it is not a visit to a school or bookstore.)
-        if (loc && !exhibition) await recordVisit(t, { visit_date: saleDate, salesperson_id: salespersonId, customer_id: loc.type === 'Exhibition' ? null : cust.id, location_type: loc.type, location_name: loc.name,
-          address, contact_person: loc.contact_person, contact_phone: phone, outcome: handedOver ? 'Sale' : 'Order taken', remarks, next_visit_date: f.next_visit_date, sale_id: s.id, created_by: me.id });
         await audit(t, me, 'sale', s.id, 'created', null, { sale_no: s.sale_no, channel, total_amount: total, amount_received: received, status, new_customer: !!(cust && cust.created) });
         return s.id;
       });
@@ -159,3 +160,4 @@ module.exports = (app, { db, load, perm }) => {
     res.status(201).json(await load(id));
   });
 };
+module.exports.allowOld = v => { oldEntries = !!v; };

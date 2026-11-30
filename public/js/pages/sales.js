@@ -8,12 +8,14 @@ const FLOW = ['Confirmed', 'Packing', 'Ready to Dispatch', 'Dispatched', 'Delive
 const NEXT_LABEL = { Packing: 'Start packing', 'Ready to Dispatch': 'Mark ready to dispatch', Dispatched: 'Mark dispatched', Delivered: 'Mark delivered' };
 const payMethods = () => state.lists.payment_methods.filter(m => m !== 'COD'); // COD is how an order is placed, not how money arrives
 const sellers = () => canEdit('sales') && state.me.role !== 'dispatch';
+// Record a sale: Tele-sales and Exhibition. Online orders come in with the monthly uploads (30 Nov 2026), so the Online role has no form.
+const recorders = () => sellers() && state.me.role !== 'online';
 
 export async function renderList(page, { query }) {
   const wideRole = wide(); const dispatch = can('dispatch');
   page.innerHTML = html`<div class="page-head"><div><h1>${dispatch ? 'Orders' : 'Sales'}</h1>
       <div class="sub">${dispatch ? 'Orders to pack, dispatch and deliver.' : state.me.own?.sales ? `The ${myChannel()} orders you made.` : myChannel() ? `${myChannel()} sales and orders.` : 'Every sale across Tele-sales, Online and Onsite.'}</div></div>
-    <div class="actions">${raw(canView('dispatch') ? '<button class="btn" type="button" id="print-labels">Print labels</button>' : '')}${raw(sellers() ? `<button class="btn primary" type="button" id="add-s">${myChannel() === 'Onsite' ? 'Record a visit' : 'Record a sale'}</button>` : '')}</div></div>
+    <div class="actions">${raw(canView('dispatch') ? '<button class="btn" type="button" id="print-labels">Print labels</button>' : '')}${raw(recorders() ? '<button class="btn primary" type="button" id="add-s">Record a sale</button>' : '')}</div></div>
     <form class="filters" id="s-filters">
       <div class="field grow"><label for="sf-q">Search</label><input id="sf-q" name="q" type="search" placeholder="Customer, phone, sale or order number" value="${query.q}"></div>
       ${raw(wideRole || dispatch ? `<div class="field"><label for="sf-ch">Channel</label><select id="sf-ch" name="channel">${options(['Tele-sales', 'Online', 'Onsite'], query.channel, 'All channels')}</select></div>` : '')}
@@ -40,7 +42,7 @@ export async function renderList(page, { query }) {
       { label: 'Payment', cell: s => pill(s.payment_status).__raw },
       { label: 'Status', cell: s => pill(s.status).__raw },
       { label: 'Channel', cell: s => `${esc(s.channel)}${s.platform ? ' · ' + esc(s.platform) : ''}<span class="sub">${esc(s.salesperson_name)}</span>` },
-    ], r.rows, { empty: any ? 'No sales match these filters' : 'No sales yet', emptyHint: any ? 'Clear the filters to see everything.' : (sellers() ? 'Record the first sale to see it here.' : 'Orders appear here once the sales teams record them.') });
+    ], r.rows, { empty: any ? 'No sales match these filters' : 'No sales yet', emptyHint: any ? 'Clear the filters to see everything.' : (recorders() ? 'Record the first sale to see it here.' : 'Orders appear here once the sales teams record them.') });
   };
   wireFilters(page.querySelector('#s-filters'), load);
   const changed = () => { window.dispatchEvent(new Event('nm:changed')); load(); };
@@ -55,7 +57,7 @@ export async function renderList(page, { query }) {
   list.addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (b) openSale(b.dataset.open, changed); });
   await load();
   // Deep links from the dashboard and other pages: ?new=1 opens the form, ?open=<id> opens a sale.
-  if (query.new && sellers()) { strip('new'); saleForm({ customer: query.phone ? { phone: query.phone } : null, after: saved }); }
+  if (query.new && recorders()) { strip('new'); saleForm({ customer: query.phone ? { phone: query.phone } : null, after: saved }); }
   else if (query.open) { strip('open'); openSale(query.open, changed).catch(e => toast(e.message, 'error')); }
 }
 function strip(key) { const q = { ...parseHash().query }; delete q[key]; delete q.phone; setQuery(q); }

@@ -3,8 +3,6 @@ import { checksList } from './delivery.js';
 import { whatsappDrawer } from './messages.js';
 import { openSale } from './sales.js';
 import { callsTable, callForm, wireCallActions } from './calls.js';
-import { visitsTable, wireVisitActions } from './visits.js';
-import { saleForm } from './sale-form.js';
 import { customerTabs, renderFeedback, renderReviews } from './reviews.js';
 
 
@@ -59,7 +57,7 @@ export async function renderList(page, { query }) {
       <div class="field"><label for="cf-so">Sort by</label><select id="cf-so" name="sort">${options(SORT, query.sort, 'Last purchase, newest first')}</select></div>`)}
       <button class="btn" type="button" data-clear>Clear filters</button>
     </form><div id="c-own"></div><p class="result-count" id="c-count"></p><div id="c-list"></div>
-    ${raw(update ? `<section class="panel top-gap" id="dup-sec"><h2>Possible duplicates</h2><p class="muted">The same name and the same PIN on two records: usually one person who gave two numbers. Merging keeps the record with more orders, moves every order, call and visit to it, and keeps the other number as a second number.</p><div id="dup-list"><p class="muted">Loading…</p></div></section>
+    ${raw(update ? `<section class="panel top-gap" id="dup-sec"><h2>Possible duplicates</h2><p class="muted">The same name and the same PIN on two records: usually one person who gave two numbers. Merging keeps the record with more orders, moves every order and call to it, and keeps the other number as a second number.</p><div id="dup-list"><p class="muted">Loading…</p></div></section>
       <section class="panel top-gap" id="nocust-sec"><h2>Sales with no customer record</h2><p class="muted">These orders were saved without a contact number, so they belong to no customer. Open one and use <strong>Edit sale</strong> (Admin) to add the number: the order then joins that customer.</p>${table([
         { label: 'Sale', cell: x => `<a href="#/sales?open=${x.id}">${esc(x.sale_no)}</a><span class="sub">${esc(fmtDate(x.sale_date))}</span>` },
         { label: 'Name on the order', cell: x => `${esc(x.customer_name)}<span class="sub">${esc((x.address || '').slice(0, 80))}</span>` },
@@ -167,7 +165,7 @@ export async function renderProfile(page, { id }) {
   const kpi = (l, v, cls = '') => `<div class="kpi ${cls}"><span class="l">${esc(l)}</span><span class="v">${esc(v)}</span></div>`;
   page.innerHTML = `<div class="page-head"><div><h1>${esc(c.name)}</h1><div class="sub">${c.kind === 'Lead' ? 'Lead · ' : ''}${esc(c.code)} · ${esc(c.type)}${c.source ? ' · added from ' + esc(c.source) : ''}${c.phone ? ' · ' + esc(c.phone) : ''}${c.phone2 ? ' / ' + esc(c.phone2) : ''}${c.location ? ' · ' + esc(c.location) : ''}${c.contact_person ? ' · contact: ' + esc(c.contact_person) : ''}</div></div>
       <div class="actions"><a class="btn" href="#/customers">All customers</a>${canEdit('customers') ? '<button class="btn" type="button" id="edit-c">Edit details</button>' : ''}${waLink(c.phone) ? '<button class="btn" type="button" id="wa-one">WhatsApp</button>' : ''}${canEdit('calls') ? '<button class="btn" type="button" id="call-one">Log a call</button>' : ''}
-        ${isPlace && canEdit('visits') ? '<button class="btn primary" type="button" id="visit-one">Record a visit</button>' : c.phone && canEdit('sales') ? `<a class="btn primary" href="#/sales?new=1&phone=${encodeURIComponent(c.phone)}">Record a sale</a>` : ''}</div></div>
+        ${c.phone && canEdit('sales') && !['dispatch', 'online'].includes(state.me.role) ? `<a class="btn primary" href="#/sales?new=1&phone=${encodeURIComponent(c.phone)}">Record a sale</a>` : ''}</div></div>
     ${c.address ? `<p class="muted">${esc(c.address)}${c.pin ? ' · PIN ' + esc(c.pin) : ''}</p>` : ''}
     ${c.notes ? `<div class="notice info">${esc(c.notes)}</div>` : ''}
     ${c.needs && c.needs.length ? `<div class="notice warn"><strong>Update needed:</strong> ${c.needs.map(r => `${esc(r)}: ${esc(REASON_HELP[r])}`).join(' ')} Use <strong>Edit details</strong>${c.needs.some(r => r.startsWith('Name')) ? ', or confirm the name is right' : ''}.${c.needs.some(r => r.startsWith('Name')) && c.name !== 'Name not known' ? ' <button class="btn small" type="button" id="name-ok">Name is correct</button>' : ''}</div>` : ''}
@@ -198,7 +196,6 @@ export async function renderProfile(page, { id }) {
         ], c.payments, { empty: 'No payments yet' })}</section>
       </div>
     </div>
-    ${c.visits.length || isPlace ? `<section class="panel top-gap" id="p-visits"><h2>Visits</h2>${visitsTable(c.visits, { place: false, empty: 'No visits recorded for this place' })}</section>` : ''}
     ${c.delivery_checks && c.delivery_checks.length ? `<section class="panel top-gap" id="p-delivery"><h2>Delivery check</h2>${checksList(c.delivery_checks)}</section>` : ''}
     <section class="panel top-gap" id="p-calls"><h2>Calls and follow-ups</h2>${callsTable(c.calls, { who: false, empty: 'No calls recorded for this person' })}</section>
     <div class="cols top-gap">
@@ -212,8 +209,6 @@ export async function renderProfile(page, { id }) {
     </div>`;
   const reload = () => renderProfile(page, { id });
   wireCallActions(page.querySelector('#p-calls'), () => c.calls, reload);
-  if (page.querySelector('#p-visits')) wireVisitActions(page.querySelector('#p-visits'), () => c.visits, reload);
-  page.querySelector('#visit-one')?.addEventListener('click', () => saleForm({ startChannel: 'Onsite', customer: { location_id: c.id }, after: reload }));
   page.querySelector('#call-one')?.addEventListener('click', () => callForm({ phone: c.phone, name: c.name, after: reload }));
   page.querySelector('#c-sales').addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (b) openSale(b.dataset.open, reload); });
   page.querySelector('#wa-one')?.addEventListener('click', () => whatsappDrawer([c], { after: reload }));

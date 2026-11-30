@@ -1,5 +1,5 @@
 'use strict';
-// Corrections by the Admin: change a saved sale, change or remove a payment, remove a call, change or remove a visit.
+// Corrections by the Admin: change a saved sale, change or remove a payment, remove a call. (Visits were removed on 30 Nov 2026.)
 // Every correction needs a reason and is written to the history with the old and new values.
 const { audit } = require('../audit');
 const { moveStock, saleStock } = require('../stock');
@@ -143,34 +143,4 @@ module.exports = (app, { db, requireAdmin }) => {
     res.json({ ok: true });
   });
 
-  // ── Change or remove a visit ─────────────────────────────────────────────
-  app.patch('/api/visits/:id', requireAdmin, async (req, res) => {
-    const b = req.body; const before = await db.get('SELECT id, visit_date, outcome, remarks, next_visit_date, contact_person, sale_id, next_visit_done_by FROM visits WHERE id = ?', [idParam(req.params.id)]);
-    if (!before) throw notFound('Visit');
-    const reason = str(b.reason, { required: true, name: 'Reason', max: 300 });
-    const next = { ...before };
-    if (b.visit_date !== undefined) { next.visit_date = date(b.visit_date, { required: true, name: 'Visit date' }); if (next.visit_date > today()) throw bad('The visit date cannot be in the future', { field: 'Visit date' }); }
-    if (b.outcome !== undefined && !before.sale_id) next.outcome = oneOf(b.outcome, ['No sale', 'Payment collected'], { required: true, name: 'Result' });
-    if (b.remarks !== undefined) next.remarks = str(b.remarks, { name: 'Remarks', max: 1000 });
-    if (b.contact_person !== undefined) next.contact_person = str(b.contact_person, { name: 'Contact person', max: 100 });
-    if (b.next_visit_date !== undefined) { next.next_visit_date = date(b.next_visit_date, { name: 'Next visit date' }); if (next.next_visit_date !== before.next_visit_date) next.next_visit_done_by = null; }
-    await db.tx(async t => {
-      await t.run('UPDATE visits SET visit_date = ?, outcome = ?, remarks = ?, contact_person = ?, next_visit_date = ?, next_visit_done_by = ? WHERE id = ?',
-        [next.visit_date, next.outcome, next.remarks, next.contact_person, next.next_visit_date, next.next_visit_done_by, before.id]);
-      await audit(t, req.user, 'visit', before.id, 'changed', before, next, reason);
-    });
-    res.json({ ok: true });
-  });
-  app.delete('/api/visits/:id', requireAdmin, async (req, res) => {
-    const before = await db.get('SELECT * FROM visits WHERE id = ?', [idParam(req.params.id)]);
-    if (!before) throw notFound('Visit');
-    const reason = str(req.body.reason, { required: true, name: 'Reason', max: 300 });
-    if (before.sale_id) throw unprocessable('This visit has a sale. Cancel or change the sale instead; the visit stays as its record.');
-    await db.tx(async t => {
-      await t.run('UPDATE visits SET next_visit_done_by = NULL WHERE next_visit_done_by = ?', [before.id]);
-      await t.run('DELETE FROM visits WHERE id = ?', [before.id]);
-      await audit(t, req.user, 'visit', before.id, 'removed', { visit_no: before.visit_no, visit_date: before.visit_date, location_name: before.location_name, outcome: before.outcome, remarks: before.remarks }, null, reason);
-    });
-    res.json({ ok: true });
-  });
 };

@@ -26,7 +26,7 @@ export async function render(page) {
   const reminder = due && due.due ? `<div class="notice warn"><strong>Monthly reminder.</strong> Download the ${esc(due.month)} orders from the website and upload them here. Orders already in the app are ignored. <a href="#/webimport">Upload website orders</a></div>` : '';
   const m = d.metrics; const month = fmtMonth(d.month); const m1 = `${d.month}-01`;
   const head = `<div class="page-head"><div><h1>Good to see you, ${esc(state.me.name.split(' ')[0])}</h1><div class="sub">${esc(fmtDate(d.today))}</div></div>
-    ${canEdit('sales') && state.me.role !== 'dispatch' ? (state.me.role === 'onsite' && canEdit('visits') ? '<div class="actions"><a class="btn primary" href="#/visits?new=1">Record a visit</a></div>' : '<div class="actions"><a class="btn primary" href="#/sales?new=1">Record a sale</a></div>') : ''}</div>` + reminder;
+    ${canEdit('sales') && !['dispatch', 'online'].includes(state.me.role) ? '<div class="actions"><a class="btn primary" href="#/sales?new=1">Record a sale</a></div>' : ''}</div>` + reminder;
   const dispatchGroup = () => group('Orders to dispatch', [
     metric('Awaiting packing', m.awaiting_packing, '#/sales?status=Confirmed', m.awaiting_packing ? 'attention' : ''),
     metric('Packing', m.packing, '#/sales?status=Packing'),

@@ -31,7 +31,7 @@ test('roles & access: Report Viewer reads the Dashboard and Reports and changes 
   const me = (await V.get('/api/me')).data.user;
   assert.equal(me.role, 'viewer'); assert.equal(me.perms.dashboard, 'view'); assert.equal(me.perms.reports, 'view'); assert.equal(me.perms.sales, 'none');
   for (const url of ['/api/dashboard', '/api/dashboard/trends', '/api/calls/report?date_from=2026-11-01&date_to=2026-11-30', '/api/dispatch-report', '/api/settings/lists']) assert.equal((await V.get(url)).status, 200, url);
-  for (const url of ['/api/sales', '/api/customers', '/api/calls', '/api/visits', '/api/inventory/movements', '/api/profit', '/api/imports/website', '/api/users', '/api/access']) assert.equal((await V.get(url)).status, 403, url);
+  for (const url of ['/api/sales', '/api/customers', '/api/calls', '/api/inventory/movements', '/api/profit', '/api/imports/website', '/api/users', '/api/access']) assert.equal((await V.get(url)).status, 403, url);
   assert.equal((await V.send('PUT', '/api/dispatch-report/day', { day: '2026-11-16', items: [] })).status, 403);
   assert.equal((await V.post('/api/sales', { customer_name: 'X', items: [{ book_id: maam.id, qty: 1 }] })).status, 403);
   assert.equal((await V.send('PUT', '/api/settings/theme', { name: 'blue' })).status, 403);
@@ -44,9 +44,9 @@ test('roles & access: the Manager cannot reach users, roles or settings', async 
   assert.equal((await M.patch(`/api/users/${ids.telesales}`, { role: 'manager' })).status, 403);
   for (const [url, body] of [['/api/settings/charges', { cod_charge: 5 }], ['/api/settings/lists', {}], ['/api/settings/discounts', {}], ['/api/settings/theme', { name: 'teal' }]]) assert.equal((await M.send('PUT', url, body)).status, 403, url);
   // and keeps everything else it had
-  for (const url of ['/api/sales', '/api/customers', '/api/calls', '/api/visits', '/api/inventory/movements', '/api/profit', '/api/dashboard/trends', '/api/users/salespeople']) assert.equal((await M.get(url)).status, 200, url);
+  for (const url of ['/api/sales', '/api/customers', '/api/calls', '/api/inventory/movements', '/api/profit', '/api/dashboard/trends', '/api/users/salespeople']) assert.equal((await M.get(url)).status, 200, url);
   const me = (await M.get('/api/me')).data.user.perms;
-  assert.deepEqual(me, { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', visits: 'edit', books: 'view', stock: 'view', profit: 'view', reports: 'view', insights: 'view', prices: 'view' });
+  assert.deepEqual(me, { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', books: 'view', stock: 'view', profit: 'view', reports: 'view', insights: 'view', prices: 'view' });
 });
 
 test('roles & access: the Admin changes the grid, it applies at once, View and Edit are kept apart; Reset to defaults', async () => {
@@ -399,7 +399,7 @@ test('own only (Tele-sales): their own orders and customers; a full number finds
   assert.equal(r.found[0].address, undefined); // the basics only
   assert.equal((await T.get('/api/customers?q=98111111')).data.found.length, 0); // not a full number
   // a call makes them theirs too
-  ok(await T.post('/api/calls', { phone: '9811111101', status: 'Answered', outcome: 'Interested' }));
+  ok(await T.post('/api/calls', { phone: '9811111101', status: 'Answered', outcome: 'Not Interested' }));
   assert.ok((await names(T)).includes('Their Customer'));
   ok(await T.get(`/api/customers/${theirs.customer_id}`), 200);
   // follow-up lists: their own
@@ -536,7 +536,7 @@ test('website reviews: the page style in Settings; the customer says yes or no; 
   assert.ok(fb.low >= 1); assert.equal(fb.rows.find(r => r.customer_id === cust.id).called_back, false);
   const lowBefore = fb.low_not_called;
   await db.run(`UPDATE feedback SET submitted_at = '2026-11-15T00:00:00.000Z' WHERE token = ?`, [token]); // tests call "today" 16 Nov
-  ok(await T.post('/api/calls', { phone: '9600000001', status: 'Answered', outcome: 'Interested' }));
+  ok(await T.post('/api/calls', { phone: '9600000001', status: 'Answered', outcome: 'Not Interested' }));
   fb = (await M.get('/api/feedback')).data;
   assert.equal(fb.rows.find(r => r.customer_id === cust.id).called_back, true); assert.equal(fb.low_not_called, lowBefore - 1);
   // after the week the answer is fixed, but the website answer can still be changed
@@ -598,7 +598,7 @@ test('demo time: everyone works on the practice copy; the real data is never tou
   assert.ok((await T.get('/api/books')).data.some(b => b.id === maam.id));
   // work done now goes to the practice copy only
   ok(await T.post('/api/sales', { customer_name: 'Practice Person', customer_phone: '9600000088', address: 'Practice road', state: 'Kerala', location: 'Kollam', pin: '691001', items: [{ book_id: maam.id, qty: 2 }] }));
-  ok(await T.post('/api/calls', { phone: '9600000088', status: 'Answered', outcome: 'Interested' }));
+  ok(await T.post('/api/calls', { phone: '9600000088', status: 'Answered', outcome: 'Not Interested' }));
   assert.ok((await T.get('/api/sales')).data.rows.some(r => r.customer_name === 'Practice Person'));
   assert.deepEqual(await real(), before);
   // users and access stay as they are in the real app
@@ -695,4 +695,40 @@ test('sign-ins: last while in use (30 days without use), renewed at most hourly;
   await P1.login('ss@test.invalid');
   assert.equal(ok(await A.post(`/api/users/${ss}/sign-out-everywhere`), 200).signed_out, 1);
   ok(await A.post('/api/demo/stop'), 200);
+});
+
+test('30 Nov 2026: Record a sale is Tele-sales or Exhibition; a call\'s next date follows its status and outcome; hot leads; Bought before', async () => {
+  // online orders come in with the monthly uploads; schools and bookstores are no longer visited
+  const online = await O.post('/api/sales', { platform: 'Amazon', platform_order_id: 'AMZ-RULE-1', customer_name: 'X', items: [{ book_id: maam.id, qty: 1 }] });
+  assert.equal(online.status, 400); assert.match(online.data.error, /upload/);
+  assert.equal((await S.post('/api/sales', { location_type: 'School', location_name: 'Any School', items: [{ book_id: maam.id, qty: 1 }], payment_method: 'Cash', amount_received: 250 })).status, 400);
+  const fair = ok(await S.post('/api/sales', { location_type: 'Exhibition', location_name: 'Rule Fair', items: [{ book_id: maam.id, qty: 1 }], payment_method: 'Cash', amount_received: 250 }));
+  assert.equal(fair.status, 'Completed'); assert.equal(fair.channel, 'Onsite');
+  assert.equal((await S.get('/api/visits')).status, 404);
+  // the next date: none after a wrong number, a "not interested" or a sale; needed after Interested or Follow-up; optional when not reached
+  const call = b => T.post('/api/calls', { phone: '9700000001', ...b });
+  assert.equal((await call({ status: 'Answered', outcome: 'Interested' })).status, 400);
+  assert.equal(ok(await call({ status: 'Wrong Number', followup_date: '2026-11-20' })).followup_date, null);
+  const no = ok(await call({ status: 'Answered', outcome: 'Not Interested', followup_date: '2026-11-20', hot_lead: true }));
+  assert.equal(no.followup_date, null); assert.equal(no.hot_lead, 0);
+  assert.equal(ok(await call({ status: 'Answered', outcome: 'Sale', followup_date: '2026-11-20' })).followup_date, null);
+  assert.equal(ok(await call({ status: 'Busy', followup_date: '2026-11-17' })).followup_date, '2026-11-17');
+  assert.equal(ok(await call({ status: 'Not Answered' })).followup_date, null); // the form fills in tomorrow; cleared, none is kept
+  // a hot lead comes first in Follow-ups to make
+  const plain = ok(await T.post('/api/calls', { phone: '9700000002', status: 'Answered', outcome: 'Follow-up', followup_date: '2026-11-17' }));
+  const hot = ok(await T.post('/api/calls', { phone: '9700000003', status: 'Answered', outcome: 'Interested', followup_date: '2026-11-25', hot_lead: true }));
+  assert.equal(hot.hot_lead, 1);
+  const f = (await T.get('/api/calls/followups')).data.rows.map(x => x.id);
+  assert.ok(f.indexOf(hot.id) >= 0 && f.indexOf(hot.id) < f.indexOf(plain.id));
+  // corrections follow the same rules
+  const e = ok(await T.patch(`/api/calls/${hot.id}`, { outcome: 'Not Interested' }), 200);
+  assert.equal(e.followup_date, null); assert.equal(e.hot_lead, 0);
+  assert.equal(ok(await T.patch(`/api/calls/${plain.id}`, { outcome: 'Interested', hot_lead: true }), 200).hot_lead, 1); // keeps its date
+  assert.equal((await T.patch(`/api/calls/${no.id}`, { outcome: 'Interested' })).status, 400); // a date is needed now
+  assert.equal(ok(await T.patch(`/api/calls/${plain.id}`, { status: 'Busy' }), 200).hot_lead, 0);
+  // a follow-up list shows what each person bought before
+  ok(await T.post('/api/sales', { customer_name: 'Bought Person', customer_phone: '9700000009', address: 'House 9', state: 'Kerala', location: 'Kollam', pin: '691009', items: [{ book_id: maam.id, qty: 1 }] }));
+  const list = ok(await T.post('/api/followups', { name: 'Bought before list', filters: { q: '9700000009' } }));
+  const m = (await T.get(`/api/followups/${list.id}`)).data.members[0];
+  assert.deepEqual(m.bought, [{ name: 'Maambazham', last_date: '2026-11-16' }]);
 });

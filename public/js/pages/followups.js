@@ -2,6 +2,15 @@
 // Each customer has a status; "Ordered again" and "Feedback received" are set by the app.
 import { api, get, esc, html, raw, table, toast, options, fmtStamp, fmtDate, inr, canEdit, waLink, qs, wireFilters, parseHash, drawer, state } from '../core.js';
 import { whatsappDrawer } from './messages.js';
+
+// Bought before (30 Nov 2026): the newest three books or sets with the month of the last order, and how many more.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const month = d => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
+function boughtCell(list = []) {
+  if (!list.length) return '<span class="muted">—</span>';
+  const more = list.length - 3;
+  return `<ul class="bought">${list.slice(0, 3).map(b => `<li>${esc(b.name)} <span class="muted">· ${esc(month(b.last_date))}</span></li>`).join('')}${more > 0 ? `<li class="muted" title="${esc(list.slice(3).map(b => b.name).join(', '))}">+${more} more</li>` : ''}</ul>`;
+}
 import { callForm } from './calls.js';
 
 const n = v => Number(v || 0).toLocaleString('en-IN');
@@ -96,6 +105,7 @@ async function renderList(page, { id, query }) {
     page.querySelector('#fl-count').textContent = (all.length === d.members.length ? `${n(all.length)} customers` : `${n(all.length)} of ${n(d.members.length)} customers`) + (all.length > 500 ? '. Showing the first 500.' : '');
     page.querySelector('#fl-list').innerHTML = table([
       { label: 'Customer', cell: m => `${m.yours === false ? `<b>${esc(m.name)}</b>` : `<a href="#/customer/${m.id}">${esc(m.name)}</a>`}<span class="sub">${esc(m.phone || '')}${m.location ? ' · ' + esc(m.location) : ''}</span>` },
+      { label: 'Bought before', cell: m => boughtCell(m.bought) },
       { label: 'Status', cell: m => `${edit ? `<label class="sr-only" for="st-${m.id}">Status for ${esc(m.name)}</label><select id="st-${m.id}" data-st="${m.id}">${options(d.statuses, m.status)}</select>` : esc(m.status)}
         ${m.sale_no ? `<span class="sub">${esc(m.sale_no)} · ${esc(fmtDate(m.sale_date))} · ${esc(inr(m.sale_amount))}${m.status === 'Ordered again' ? ' (found by the app)' : ''}</span>` : ''}
         ${m.stars ? `<span class="sub">${'★'.repeat(m.stars)}${m.comment ? ` “${esc(m.comment.slice(0, 60))}”` : ''}</span>` : ''}
