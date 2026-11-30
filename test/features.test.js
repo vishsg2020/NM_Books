@@ -867,3 +867,79 @@ test('30 Nov 2026: Other titles — any book typed in by name, any price, not co
   assert.equal((await A.get(`/api/sales/${s2.id}`)).data.items[0].book_name, 'Kanakkinte Kali'); assert.ok(e);
   assert.equal((await A.get(`/api/books/${other.id}`)).data.reserved, 0);
 });
+
+test('30 Nov 2026: single sign-in through NM Office — pass, following the session, signing out', async () => {
+  const express = require('express');
+  const KEY = 'test-books-key';
+  const nm = { tickets: new Map(), sessions: new Map(), down: false, calls: [] };
+  const office = express(); office.use(express.json());
+  office.use((req, res, next) => {
+    nm.calls.push(req.path);
+    if (nm.down) return res.status(503).json({});
+    if (req.get('Authorization') !== `Bearer ${KEY}` || req.get('X-Requested-With') !== 'nm-app') return res.status(401).json({});
+    next();
+  });
+  office.post('/api/ext/v1/sso/exchange', (req, res) => {
+    const t = nm.tickets.get(req.body.ticket);
+    if (!t || t.used || t.app !== 'books') return res.status(401).json({});
+    t.used = true; nm.sessions.set(t.sid, { valid: true, email: t.email });
+    res.json({ email: t.email, name: 'X', session_id: t.sid, expires_at: '2026-12-30T10:00:00.000Z', check_after_seconds: 300 });
+  });
+  office.post('/api/ext/v1/sso/session', (req, res) => {
+    const s = nm.sessions.get(req.body.session_id);
+    res.json(s && s.valid ? { valid: true, email: s.email, name: 'X', expires_at: '2026-12-31T10:00:00.000Z', check_after_seconds: 300 } : { valid: false });
+  });
+  office.post('/api/ext/v1/sso/signout', (req, res) => { const s = nm.sessions.get(req.body.session_id); if (s) s.valid = false; res.json({ ok: true }); });
+  const srv = office.listen(0);
+  process.env.NM_OFFICE_URL = `http://127.0.0.1:${srv.address().port}/`; process.env.NM_OFFICE_SSO_KEY = KEY;
+  const land = (ticket, back = '/#/sales') => fetch(`${base}/sso?ticket=${encodeURIComponent(ticket)}&back=${encodeURIComponent(back)}`, { redirect: 'manual' });
+  const cookieOf = r => r.headers.get('set-cookie').split(';')[0];
+  const me = c => fetch(base + '/api/me', { headers: { Cookie: c } }).then(x => x.status);
+  const age = sid => db.run(`UPDATE sessions SET nm_checked_at = '2026-01-01T00:00:00.000Z' WHERE nm_session_id = ?`, [sid]); // due for a check
+  try {
+    const cfg = (await anon.get('/api/sso')).data;
+    assert.equal(cfg.enabled, true); assert.match(cfg.start, /\/sso\/start\?app=books&back=%2F$/); assert.ok(!JSON.stringify(cfg).includes(KEY));
+    // a pass from NM Office signs in the Books login with that email (letter case ignored) and goes back
+    nm.tickets.set('t1', { app: 'books', email: 'T@X.IN', sid: 's1' });
+    let r = await land('t1');
+    assert.equal(r.status, 302); assert.equal(r.headers.get('location'), '/#/sales');
+    const c1 = cookieOf(r);
+    assert.equal(await me(c1), 200);
+    const row = await db.get(`SELECT expires_at, nm_expires_at FROM sessions WHERE nm_session_id = 's1'`);
+    assert.equal(row.expires_at, '2026-12-30T10:00:00.000Z');
+    // a used pass, a pass made for Online school, and no Books login with that email
+    assert.equal((await land('t1')).status, 401);
+    nm.tickets.set('t2', { app: 'school', email: 't@x.in', sid: 's2' });
+    assert.equal((await land('t2')).status, 401);
+    nm.tickets.set('t3', { app: 'books', email: 'nobody@x.in', sid: 's3' });
+    r = await land('t3'); assert.equal(r.status, 403); assert.match(await r.text(), /You have no access to this app\. Ask the Owner\./);
+    assert.equal((await db.get(`SELECT COUNT(*) AS n FROM users WHERE lower(email) = 'nobody@x.in'`)).n, 0); // no login is created
+    // "back" outside the app goes to the start page
+    nm.tickets.set('t4', { app: 'books', email: 't@x.in', sid: 's4' });
+    r = await land('t4', 'https://elsewhere.example/'); assert.equal(r.headers.get('location'), '/');
+    const c4 = cookieOf(r);
+    // following the session: NM Office down → still signed in; back up → new end date
+    nm.down = true; await age('s1'); assert.equal(await me(c1), 200);
+    nm.down = false; await age('s1'); assert.equal(await me(c1), 200);
+    assert.equal((await db.get(`SELECT expires_at FROM sessions WHERE nm_session_id = 's1'`)).expires_at, '2026-12-31T10:00:00.000Z');
+    const checks = nm.calls.filter(p => p.endsWith('/session')).length;
+    assert.equal(await me(c1), 200); assert.equal(nm.calls.filter(p => p.endsWith('/session')).length, checks); // not checked again within 5 minutes
+    // signed out in NM Office → the Books session ends at the next check
+    nm.sessions.get('s1').valid = false; await age('s1');
+    assert.equal(await me(c1), 401);
+    // the email in NM Office no longer matches → ends
+    nm.sessions.get('s4').email = 'someone.else@x.in'; await age('s4');
+    assert.equal(await me(c4), 401);
+    // Sign out in Books also signs out in NM Office
+    nm.tickets.set('t5', { app: 'books', email: 't@x.in', sid: 's5' });
+    const c5 = cookieOf(await land('t5'));
+    await fetch(base + '/api/logout', { method: 'POST', headers: { Cookie: c5, 'X-Requested-With': 'nm-app', 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(nm.sessions.get('s5').valid, false); assert.equal(await me(c5), 401);
+    // Books' own password sign-in still works, and is not followed
+    nm.down = true;
+    const P = client(); await P.login('t@x.in'); assert.equal((await P.get('/api/me')).status, 200);
+  } finally {
+    delete process.env.NM_OFFICE_URL; delete process.env.NM_OFFICE_SSO_KEY; srv.close();
+  }
+  assert.equal((await anon.get('/api/sso')).data.enabled, false); // off without the settings
+});

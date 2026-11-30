@@ -87,7 +87,7 @@ async function setState(live, next) {
 }
 
 // Requests that always use the real data, even during Demo time.
-const ALWAYS_REAL = /^\/api\/(login|logout|me(\/|$)|users(\/|$)|access(\/|$)|demo(\/|$)|theme$|health$)/;
+const ALWAYS_REAL = /^\/api\/(login|logout|sso$|me(\/|$)|users(\/|$)|access(\/|$)|demo(\/|$)|theme$|health$)/;
 // Real data that cannot change during Demo time.
 const LOCKED = /^\/api\/(users|access)(\/|$)/;
 

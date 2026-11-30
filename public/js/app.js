@@ -79,8 +79,35 @@ const ROUTES = {
   account: users.renderAccount,
 };
 
-function renderLogin(message) {
+// Single sign-in through NM Office (30 Nov 2026): when it is on, signing in happens at NM Office and Books' own
+// password page stays at #/sign-in as a fallback.
+let ssoInfo = null;
+const ssoConfig = async () => (ssoInfo ??= await get('/api/sso').catch(() => ({ enabled: false })));
+const toNmOffice = () => { location.assign(ssoInfo.start.replace(/back=[^&]*/, 'back=' + encodeURIComponent('/' + (location.hash && location.hash !== '#/sign-in' ? location.hash : '')))); };
+
+/** Not signed in: with single sign-in on, go to NM Office, unless the person chose the Books password page or just signed out. */
+async function signIn(message) {
+  const c = await ssoConfig();
+  if (c.enabled && !message && location.hash !== '#/sign-in') return toNmOffice();
+  renderLogin(message, c.enabled && location.hash !== '#/sign-in');
+}
+
+function renderLogin(message, offerSso = false) {
   document.title = 'Sign in · Nalla Malayalam';
+  if (offerSso) {
+    app.innerHTML = html`<div class="login-wrap">
+      <div class="login-art"><img class="login-logo" src="img/logo-white.png" alt="" width="640" height="784"><h1 class="sr-only">Nalla Malayalam</h1><p>Books, stock, sales and customers, in one place.</p></div>
+      <main class="login-form"><div class="sso-login">
+        <h2>Sign in</h2>
+        ${raw(message ? `<div class="notice info">${esc(message)}</div>` : '')}
+        <p class="muted">Sign in once with NM Office for Books and Online school.</p>
+        <p><button class="btn primary" type="button" id="sso-go">Sign in with NM Office</button></p>
+        <p class="small"><a href="#/sign-in" id="sso-local">Sign in with a Books password</a></p>
+      </div></main></div>`;
+    document.getElementById('sso-go').addEventListener('click', () => { history.replaceState(null, '', '#/dashboard'); toNmOffice(); });
+    document.getElementById('sso-local').addEventListener('click', e => { e.preventDefault(); history.replaceState(null, '', '#/sign-in'); renderLogin(message, false); });
+    return;
+  }
   app.innerHTML = html`<div class="login-wrap">
     <div class="login-art">
       <img class="login-logo" src="img/logo-white.png" alt="" width="640" height="784">
@@ -91,6 +118,7 @@ function renderLogin(message) {
       <form id="login" novalidate>
         <h2>Sign in</h2>
         <p class="muted">Use the account your Admin created for you.</p>
+        ${raw(ssoInfo && ssoInfo.enabled ? '<p class="small"><a href="#/dashboard" id="sso-back">Sign in with NM Office instead</a></p>' : '')}
         ${raw(message ? `<div class="notice info">${esc(message)}</div>` : '')}
         <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" required></div>
         <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
@@ -98,10 +126,12 @@ function renderLogin(message) {
       </form>
     </main></div>`;
   const form = document.getElementById('login');
+  document.getElementById('sso-back')?.addEventListener('click', e => { e.preventDefault(); history.replaceState(null, '', '#/dashboard'); toNmOffice(); });
   onSubmit(form, async d => {
     if (!d.email || !d.password) throw new Error('Enter your email and password');
     const r = await api('POST', '/api/login', d);
     state.me = r.user;
+    if (location.hash === '#/sign-in') history.replaceState(null, '', '#/dashboard');
     await boot();
   });
 }
@@ -140,7 +170,7 @@ function renderShell() {
   });
   document.getElementById('logout').addEventListener('click', async () => {
     await api('POST', '/api/logout').catch(() => {});
-    state.me = null; renderLogin('You have signed out.');
+    state.me = null; history.replaceState(null, '', '#/dashboard'); signIn('You have signed out.');
   });
   const side = document.getElementById('side'); const mb = document.getElementById('menu-btn');
   mb.addEventListener('click', () => { const o = side.classList.toggle('open'); mb.setAttribute('aria-expanded', o); });
@@ -187,7 +217,8 @@ async function boot() {
     const r = await get('/api/me');
     state.me = r.user; state.demo = r.demo || null;
   } catch { state.me = null; }
-  if (!state.me) return renderLogin();
+  if (!state.me) return signIn();
+  if (location.hash === '#/sign-in') history.replaceState(null, '', '#/dashboard');
   await loadLookups();
   renderShell();
   if (!location.hash || location.hash === '#/') history.replaceState(null, '', '#/dashboard');
@@ -196,7 +227,8 @@ async function boot() {
 
 startTheme();
 window.addEventListener('hashchange', route);
-window.addEventListener('nm:signed-out', () => { if (state.me) { state.me = null; renderLogin('Your session has ended. Please sign in again.'); } });
+// The session ended while in use: with single sign-in on, NM Office signs the person in again (and brings them back here).
+window.addEventListener('nm:signed-out', async () => { if (state.me) { state.me = null; const c = await ssoConfig(); if (c.enabled) toNmOffice(); else renderLogin('Your session has ended. Please sign in again.'); } });
 window.addEventListener('nm:changed', () => { loadLookups().catch(() => {}); });
 // After Roles & access is saved: fetch this user's access again and redraw the menu and page.
 window.addEventListener('nm:access', async () => { try { state.me = (await get('/api/me')).user; renderShell(); await route(); } catch { /* next load */ } });

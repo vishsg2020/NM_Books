@@ -41,6 +41,13 @@
   to = "/feedback.html"
   status = 200
 
+# Single sign-in landing (30 Nov 2026): NM Office sends the browser to /sso with a one-time pass; the API handles it.
+[[redirects]]
+  from = "/sso"
+  to = "/.netlify/functions/api/sso"
+  status = 200
+  force = true
+
 # Single-page app: every other path loads the app shell.
 [[redirects]]
   from = "/*"

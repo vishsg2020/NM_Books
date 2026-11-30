@@ -6,6 +6,40 @@ const { createAuth, requireAuth } = require('./auth');
 const { HttpError } = require('./util');
 const { createAccess } = require('./access');
 const demo = require('./demo');
+const sso = require('./sso');
+
+/** A small page of its own for the /sso landing (no app shell): a title, a line and one link. */
+function ssoPage(res, status, title, text, link) {
+  const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  res.status(status).set({ 'Cache-Control': 'no-store', 'Content-Type': 'text/html; charset=utf-8' }).send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} · Nalla Malayalam</title><meta name="robots" content="noindex">
+<link rel="icon" href="/img/favicon.png" type="image/png"><link rel="stylesheet" href="/styles.css"></head>
+<body><main class="sso-page"><img src="/img/logo-green.png" alt="Nalla Malayalam" width="96" height="118"><h1>${esc(title)}</h1><p>${esc(text)}</p>
+${link ? `<p><a class="btn primary" href="${esc(link.href)}">${esc(link.label)}</a></p>` : ''}<p class="small"><a href="/#/sign-in">Sign in with a Books password</a></p></main></body></html>`);
+}
+
+/**
+ * /sso?ticket=…&back=… — NM Office sends the browser here with a one-time pass. The pass is checked with NM Office
+ * (server to server), the person's own active Books login is found by email, and a session starts that follows the
+ * NM Office session. The pass is never logged or kept; no login is ever created here.
+ */
+async function ssoLanding(req, res, db, auth) {
+  res.set('Referrer-Policy', 'no-referrer'); // the pass is in this address
+  const back = sso.safeBack(req.query.back);
+  if (!sso.enabled()) return res.redirect(302, back);
+  const ticket = typeof req.query.ticket === 'string' ? req.query.ticket : '';
+  if (!ticket) return res.redirect(302, sso.startUrl(back));
+  let r;
+  try { r = await sso.exchange(ticket); } catch { r = null; }
+  if (r && r.status === 401) return ssoPage(res, 401, 'This sign-in link has expired', 'It was used already or is more than a minute old. Sign in again.', { href: sso.startUrl(back), label: 'Sign in again' });
+  if (!r || r.status !== 200 || !r.data || !r.data.email || !r.data.session_id || isNaN(new Date(r.data.expires_at))) {
+    return ssoPage(res, 502, 'Could not reach NM Office', 'Please try again in a moment.', { href: sso.startUrl(back), label: 'Try again' });
+  }
+  const u = await db.get('SELECT id FROM users WHERE lower(email) = lower(?) AND active = 1', [String(r.data.email)]);
+  if (!u) return ssoPage(res, 403, 'No access', 'You have no access to this app. Ask the Owner.', null);
+  await auth.startSession(res, u.id, { session_id: String(r.data.session_id), expires_at: r.data.expires_at, check_after_seconds: Number(r.data.check_after_seconds) || 300 });
+  res.redirect(302, back);
+}
 
 function createApp(db) {
   const app = express();
@@ -51,6 +85,9 @@ function createApp(db) {
     res.json({ user });
   });
   app.post('/api/logout', async (req, res) => { await auth.logout(req, res); res.json({ ok: true }); });
+  // Single sign-in through NM Office (30 Nov 2026): whether it is on, and where to send someone to sign in.
+  app.get('/api/sso', (_req, res) => { res.set('Cache-Control', 'no-store'); res.json(sso.enabled() ? { enabled: true, start: sso.startUrl('/') } : { enabled: false }); });
+  app.get('/sso', (req, res, next) => ssoLanding(req, res, db, auth).catch(next));
   app.get('/api/health', async (_req, res) => { await db.get('SELECT 1 AS ok'); res.json({ ok: true }); });
   // The colour theme, before sign-in too (the sign-in page uses it). Not secret.
   app.get('/api/theme', async (_req, res) => { res.set('Cache-Control', 'no-cache'); res.json({ name: await require('./routes/settings').getTheme(db) }); });

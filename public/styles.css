@@ -839,3 +839,9 @@ fieldset.wa-kinds { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; displ
 /* Other titles (30 Nov 2026): the book's name under the line */
 .other-title { display: block; width: 100%; margin-top: 6px; }
 .other-title.hidden { display: none; }
+/* Single sign-in landing page (/sso) */
+.sso-page { max-width: 440px; margin: 12vh auto 0; padding: 24px; text-align: center; }
+.sso-page img { width: 96px; height: auto; }
+.sso-page h1 { margin: 16px 0 8px; }
+.sso-login { text-align: center; }
+.sso-login .btn { width: 100%; justify-content: center; }
