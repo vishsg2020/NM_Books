@@ -117,16 +117,17 @@ function renderLogin(message, offerSso = false) {
     <main class="login-form">
       <form id="login" novalidate>
         <h2>Sign in</h2>
+        ${raw(ssoInfo && ssoInfo.enabled ? '<button class="btn primary sso-top" type="button" id="sso-back">Sign in with NM Office</button><p class="or-line"><span>or with a Books password</span></p>' : '')}
         <p class="muted">Use the account your Admin created for you.</p>
-        ${raw(ssoInfo && ssoInfo.enabled ? '<p class="small"><a href="#/dashboard" id="sso-back">Sign in with NM Office instead</a></p>' : '')}
         ${raw(message ? `<div class="notice info">${esc(message)}</div>` : '')}
         <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" required></div>
         <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
-        <button class="btn primary" type="submit">Sign in</button>
+        <button class="btn${ssoInfo && ssoInfo.enabled ? '' : ' primary'}" type="submit">Sign in</button>
       </form>
     </main></div>`;
   const form = document.getElementById('login');
-  document.getElementById('sso-back')?.addEventListener('click', e => { e.preventDefault(); history.replaceState(null, '', '#/dashboard'); toNmOffice(); });
+  // NM Office signs the person in and sends them back to the page they were on (the Dashboard from the sign-in page itself).
+  document.getElementById('sso-back')?.addEventListener('click', () => toNmOffice());
   onSubmit(form, async d => {
     if (!d.email || !d.password) throw new Error('Enter your email and password');
     const r = await api('POST', '/api/login', d);
