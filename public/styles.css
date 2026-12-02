@@ -854,3 +854,5 @@ fieldset.wa-kinds { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; displ
 .login-form .sso-top { width: 100%; justify-content: center; margin: 4px 0 6px; }
 .login-form .or-line { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; margin: 14px 0 10px; }
 .login-form .or-line::before, .login-form .or-line::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+/* Counts next to menu items (2 Dec 2026) */
+.nav-count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--green); color: #fff; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }

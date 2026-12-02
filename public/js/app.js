@@ -178,6 +178,23 @@ function renderShell() {
   side.addEventListener('click', e => { if (e.target.closest('a')) { side.classList.remove('open'); mb.setAttribute('aria-expanded', 'false'); } });
 }
 
+// Counts next to menu items: what is waiting for this person (worked out on the server for their role and records).
+const COUNT_HINT = { calls: 'follow-ups due', delivery: 'orders to call', customers: 'website reviews waiting', sales: 'refunds to confirm', stockcount: 'stock count waiting', webimport: 'upload due' };
+let countSeq = 0;
+async function updateCounts() {
+  const seq = ++countSeq;
+  const c = await get('/api/menu-counts').catch(() => null);
+  if (!c || seq !== countSeq) return;
+  document.querySelectorAll('[data-nav]').forEach(a => {
+    const k = a.dataset.nav, n = c[k];
+    let b = a.querySelector('.nav-count');
+    if (!n) { b?.remove(); return; }
+    if (!b) { b = document.createElement('span'); b.className = 'nav-count'; a.append(b); }
+    b.textContent = n > 99 ? '99+' : String(n);
+    b.setAttribute('aria-label', `${n} ${COUNT_HINT[k] || 'waiting'}`); b.title = `${n} ${COUNT_HINT[k] || 'waiting'}`;
+  });
+}
+
 let renderSeq = 0;
 async function route() {
   if (!state.me) return;
@@ -190,6 +207,7 @@ async function route() {
   document.querySelector(`[data-nav="${navName}"]`)?.setAttribute('aria-current', 'page');
   const fn = ROUTES[name];
   const seq = ++renderSeq;
+  updateCounts();
   if (!fn) { page.innerHTML = stateBox('error', 'Page not found', 'Use the menu to find what you need.'); return; }
   const pa = PAGE_AREA[name];
   if (pa && (pa.admin ? !isAdmin() : !canView(pa.area))) { page.innerHTML = stateBox('error', 'You do not have access', 'Ask the Admin if you need this page.'); return; }
@@ -230,7 +248,7 @@ startTheme();
 window.addEventListener('hashchange', route);
 // The session ended while in use: with single sign-in on, NM Office signs the person in again (and brings them back here).
 window.addEventListener('nm:signed-out', async () => { if (state.me) { state.me = null; const c = await ssoConfig(); if (c.enabled) toNmOffice(); else renderLogin('Your session has ended. Please sign in again.'); } });
-window.addEventListener('nm:changed', () => { loadLookups().catch(() => {}); });
+window.addEventListener('nm:changed', () => { loadLookups().catch(() => {}); updateCounts(); });
 // After Roles & access is saved: fetch this user's access again and redraw the menu and page.
 window.addEventListener('nm:access', async () => { try { state.me = (await get('/api/me')).user; renderShell(); await route(); } catch { /* next load */ } });
 // Demo time started or stopped (here, or by the Admin elsewhere): reload everything on the other data, and say so.

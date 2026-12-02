@@ -67,41 +67,44 @@ function placeOf(order, checks, days, day) {
   return { place: due <= day ? 'call' : 'waiting', due };
 }
 
+/** The Delivery check page's lists and counts (also used for the count in the menu). */
+async function overview(db, monthQ) {
+  const day = today(); const { days } = await getConfig(db);
+  const month = /^\d{4}-\d{2}$/.test(monthQ || '') ? monthQ : day.slice(0, 7);
+  // Orders sent long ago drop off the call list (they would only be old news); open "Needs action" stays.
+  const from = addDays(day, -120);
+  const orders = await db.all(`${SHIPPED} AND (d.day >= @from OR EXISTS (SELECT 1 FROM delivery_checks k WHERE k.sale_id = s.id AND k.sorted_at IS NULL AND k.result IN ('not_happy','not_delivered','returned')))
+    ORDER BY d.day, s.id`, { from });
+  const checks = await db.all(`SELECT ${CHECK_COLS} ${CHECK_FROM} WHERE k.sale_id IN (SELECT x.id FROM (${SHIPPED}) x) ORDER BY k.id`);
+  const bySale = new Map(); for (const k of checks) { if (!bySale.has(k.sale_id)) bySale.set(k.sale_id, []); bySale.get(k.sale_id).push(k); }
+  const byId = new Map(orders.map(o => [o.id, o]));
+  const call = [], unreachable = [];
+  for (const o of orders) {
+    const ks = bySale.get(o.id) || [];
+    const p = placeOf(o, ks, days, day);
+    const row = { ...o, days_since: daysBetween(o.sent_day, day), tries: ks.length, last: ks[ks.length - 1] || null, due: p.due || null };
+    if (p.place === 'call') call.push(row);
+    else if (p.place === 'unreachable') unreachable.push(row);
+  }
+  const action = checks.filter(k => ACTION.includes(k.result) && !k.sorted_at && byId.has(k.sale_id))
+    .map(k => ({ ...k, order: byId.get(k.sale_id) })).reverse();
+  // Checked: every call made in the month, newest first.
+  const done = await db.all(`SELECT ${CHECK_COLS}, s.sale_no, s.customer_id, s.customer_name, s.customer_phone,
+      (SELECT string_agg(COALESCE(i.title, b.name), ', ' ORDER BY i.id) FROM sale_items i JOIN books b ON b.id = i.book_id WHERE i.sale_id = s.id) AS books
+    ${CHECK_FROM} JOIN sales s ON s.id = k.sale_id
+    WHERE substr(to_char(k.checked_at::timestamptz AT TIME ZONE '${tz}', 'YYYY-MM-DD'), 1, 7) = @month ORDER BY k.id DESC LIMIT 500`, { month });
+  const delivered = done.filter(k => k.result === 'happy' || k.result === 'not_happy');
+  call.sort((a, b) => (a.tries ? 1 : 0) - (b.tries ? 1 : 0) || a.sent_day.localeCompare(b.sent_day) || a.id - b.id);
+  return {
+    today: day, days, month, results: RESULTS, needs_note: NEEDS_NOTE, max_no_answer: MAX_NO_ANSWER,
+    call, action, unreachable, checked: done,
+    counts: { call: call.length, second: call.filter(r => r.tries).length, action: action.length, unreachable: unreachable.length,
+      checked: delivered.length, happy: delivered.filter(k => k.result === 'happy').length },
+  };
+}
+
 module.exports = (app, { db, perm, requireAdmin }) => {
-  app.get('/api/delivery-checks', perm('delivery'), async (req, res) => {
-    const day = today(); const { days } = await getConfig(db);
-    const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : day.slice(0, 7);
-    // Orders sent long ago drop off the call list (they would only be old news); open "Needs action" stays.
-    const from = addDays(day, -120);
-    const orders = await db.all(`${SHIPPED} AND (d.day >= @from OR EXISTS (SELECT 1 FROM delivery_checks k WHERE k.sale_id = s.id AND k.sorted_at IS NULL AND k.result IN ('not_happy','not_delivered','returned')))
-      ORDER BY d.day, s.id`, { from });
-    const checks = await db.all(`SELECT ${CHECK_COLS} ${CHECK_FROM} WHERE k.sale_id IN (SELECT x.id FROM (${SHIPPED}) x) ORDER BY k.id`);
-    const bySale = new Map(); for (const k of checks) { if (!bySale.has(k.sale_id)) bySale.set(k.sale_id, []); bySale.get(k.sale_id).push(k); }
-    const byId = new Map(orders.map(o => [o.id, o]));
-    const call = [], unreachable = [];
-    for (const o of orders) {
-      const ks = bySale.get(o.id) || [];
-      const p = placeOf(o, ks, days, day);
-      const row = { ...o, days_since: daysBetween(o.sent_day, day), tries: ks.length, last: ks[ks.length - 1] || null, due: p.due || null };
-      if (p.place === 'call') call.push(row);
-      else if (p.place === 'unreachable') unreachable.push(row);
-    }
-    const action = checks.filter(k => ACTION.includes(k.result) && !k.sorted_at && byId.has(k.sale_id))
-      .map(k => ({ ...k, order: byId.get(k.sale_id) })).reverse();
-    // Checked: every call made in the month, newest first.
-    const done = await db.all(`SELECT ${CHECK_COLS}, s.sale_no, s.customer_id, s.customer_name, s.customer_phone,
-        (SELECT string_agg(COALESCE(i.title, b.name), ', ' ORDER BY i.id) FROM sale_items i JOIN books b ON b.id = i.book_id WHERE i.sale_id = s.id) AS books
-      ${CHECK_FROM} JOIN sales s ON s.id = k.sale_id
-      WHERE substr(to_char(k.checked_at::timestamptz AT TIME ZONE '${tz}', 'YYYY-MM-DD'), 1, 7) = @month ORDER BY k.id DESC LIMIT 500`, { month });
-    const delivered = done.filter(k => k.result === 'happy' || k.result === 'not_happy');
-    call.sort((a, b) => (a.tries ? 1 : 0) - (b.tries ? 1 : 0) || a.sent_day.localeCompare(b.sent_day) || a.id - b.id);
-    res.json({
-      today: day, days, month, results: RESULTS, needs_note: NEEDS_NOTE, max_no_answer: MAX_NO_ANSWER,
-      call, action, unreachable, checked: done,
-      counts: { call: call.length, second: call.filter(r => r.tries).length, action: action.length, unreachable: unreachable.length,
-        checked: delivered.length, happy: delivered.filter(k => k.result === 'happy').length },
-    });
-  });
+  app.get('/api/delivery-checks', perm('delivery'), async (req, res) => res.json(await overview(db, req.query.month)));
 
   // Record a call.
   app.post('/api/delivery-checks', perm('delivery'), async (req, res) => {
@@ -156,4 +159,5 @@ module.exports = (app, { db, perm, requireAdmin }) => {
 module.exports.checksFor = (db, { saleId, customerId }) => db.all(`SELECT ${CHECK_COLS}, s.sale_no ${CHECK_FROM} JOIN sales s ON s.id = k.sale_id
   WHERE ${saleId ? 'k.sale_id = ?' : 's.customer_id = ?'} ORDER BY k.id DESC LIMIT 100`, [saleId || customerId]);
 module.exports.getConfig = getConfig;
+module.exports.overview = overview;
 module.exports.RESULTS = RESULTS;

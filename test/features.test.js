@@ -1041,3 +1041,24 @@ test('2 Dec 2026: feedback links — hidden from search engines; the Admin switc
   ok(await A.post(`/api/feedback/${link.id}/switch-on`, {}), 200);
   assert.equal((await fetch(`${base}/api/public/feedback/${token}`)).status, 200);
 });
+
+test('2 Dec 2026: counts next to menu items — what is waiting for each person, worked out on the server', async () => {
+  const before = (await T.get('/api/menu-counts')).data.calls || 0;
+  ok(await T.post('/api/calls', { phone: '9811100001', customer_name: 'Count Lead', status: 'Answered', outcome: 'Follow-up', followup_date: '2026-11-16' }));
+  ok(await T.post('/api/calls', { phone: '9811100002', customer_name: 'Later Lead', status: 'Answered', outcome: 'Follow-up', followup_date: '2026-11-20' }));
+  const t = ok(await T.get('/api/menu-counts'), 200);
+  assert.equal(t.calls, before + 1); // due today or overdue only, their own
+  assert.ok(!('sales' in t) && !('stockcount' in t) && !('delivery' in t)); // nothing they act on there
+  const m = ok(await M.get('/api/menu-counts'), 200);
+  assert.ok(m.calls >= t.calls); // the Manager sees everyone's
+  const d = ok(await D.get('/api/menu-counts'), 200);
+  assert.ok(!('calls' in d) && !('customers' in d));
+  // refunds to confirm and reviews waiting: Admin and Manager only, matching their pages
+  const a = ok(await A.get('/api/menu-counts'), 200);
+  assert.equal(a.sales || 0, (await A.get('/api/refunds/waiting')).data.length);
+  assert.equal(a.customers || 0, (await A.get('/api/website-reviews')).data.counts.waiting);
+  // Report Viewer acts on nothing
+  const V = client(); await V.login('v@x.in');
+  assert.deepEqual(ok(await V.get('/api/menu-counts'), 200), {});
+  assert.equal((await anon.get('/api/menu-counts')).status, 401);
+});
