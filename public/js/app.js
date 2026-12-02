@@ -195,8 +195,18 @@ async function updateCounts() {
   });
 }
 
+/** A change in Roles & access shows on the person's next page open: their access is read again each time. */
+async function refreshAccess() {
+  const r = await get('/api/me').catch(() => null);
+  if (!r || !r.user || !state.me) return;
+  const key = u => JSON.stringify([u.role, u.perms, u.own]);
+  if (key(r.user) !== key(state.me)) { state.me = r.user; renderShell(); }
+}
+
 let renderSeq = 0;
 async function route() {
+  if (!state.me) return;
+  await refreshAccess();
   if (!state.me) return;
   closeDrawer();
   const { parts, query } = parseHash();

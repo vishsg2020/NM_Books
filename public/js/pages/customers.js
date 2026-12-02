@@ -34,7 +34,7 @@ export async function renderList(page, { query }) {
   const tabs = `${customerTabs(update ? 'update' : '', sum)}
     ${query.ready_for ? `<div class="notice info">Showing customers ready for the next book: <b>${esc(String(query.ready_for).replace('>', ' → '))}</b>. <a href="#/customers?view=next">Back to Next book</a></div>` : ''}`;
   page.innerHTML = html`<div class="page-head"><div><h1>Customers</h1><div class="sub">${update ? 'Records that are missing a detail or need a check before they join the customer list.' : 'Complete customer records. A customer is recognised by their contact number.'}</div></div>
-      <div class="actions">${raw(!update && wide() ? '<button class="btn" type="button" id="gc-dl">Download for Google Contacts</button>' : '')}${raw(update ? '' : '<button class="btn" type="button" id="wa-all">WhatsApp the customers shown</button>')}${raw(!update && canEdit('customers') ? '<button class="btn primary" type="button" id="save-list">Save as a follow-up list</button>' : '')}</div></div>
+      <div class="actions">${raw(!update && wide() ? '<button class="btn" type="button" id="gc-dl">Download for Google Contacts</button>' : '')}${raw(update || !canEdit('customers') ? '' : '<button class="btn" type="button" id="wa-all">WhatsApp the customers shown</button>')}${raw(!update && canEdit('customers') ? '<button class="btn primary" type="button" id="save-list">Save as a follow-up list</button>' : '')}</div></div>
     ${raw(tabs)}
     ${raw(update ? `<div class="chips">${REASONS.map(r => `<a class="chip${query.reason === r ? ' on' : ''}" href="#/customers?view=update${query.reason === r ? '' : '&reason=' + encodeURIComponent(r)}" title="${esc(REASON_HELP[r])}">${esc(r)} <b>${n(sum.reasons[r])}</b></a>`).join('')}
       <a class="chip" href="#dup-sec">Possible duplicates <b id="dup-count">…</b></a><a class="chip" href="#nocust-sec">Sales with no customer <b>${n(sum.sales_without_customer)}</b></a></div>` : '')}
@@ -104,7 +104,7 @@ export async function renderList(page, { query }) {
         { label: 'Outstanding', cls: 'num', cell: c => (c.outstanding_amount ? `<span class="sub due">${esc(inr(c.outstanding_amount))}</span>` : '—') },
         { label: 'Last purchase', cell: c => (c.last_purchase_date ? esc(fmtDate(c.last_purchase_date)) : '—') }]),
       { label: update ? 'Actions' : 'Message', cls: 'cell-actions', cell: c => (update
-        ? `<a class="btn small" href="#/customer/${c.id}">Open</a>${(c.needs || []).some(x => x.startsWith('Name')) && c.name !== 'Name not known' ? `<button class="btn small" type="button" data-name-ok="${c.id}">Name is correct</button>` : ''}`
+        ? `<a class="btn small" href="#/customer/${c.id}">Open</a>${canEdit('customers') && (c.needs || []).some(x => x.startsWith('Name')) && c.name !== 'Name not known' ? `<button class="btn small" type="button" data-name-ok="${c.id}">Name is correct</button>` : ''}`
         : (waLink(c.phone) ? `<button class="btn small" type="button" data-wa="${c.id}">WhatsApp</button>` : '')) },
     ], r.rows, { empty: update ? (any ? 'No records match these filters' : 'Nothing needs an update') : (any ? 'No customers match these filters' : 'No customers yet'),
       emptyHint: update ? '' : any ? 'Clear the filters to see everyone.' : 'Customers appear here when a sale with a contact number is recorded.' });
@@ -164,11 +164,11 @@ export async function renderProfile(page, { id }) {
   const isPlace = state.lists.places.includes(c.type);
   const kpi = (l, v, cls = '') => `<div class="kpi ${cls}"><span class="l">${esc(l)}</span><span class="v">${esc(v)}</span></div>`;
   page.innerHTML = `<div class="page-head"><div><h1>${esc(c.name)}</h1><div class="sub">${c.kind === 'Lead' ? 'Lead · ' : ''}${esc(c.code)} · ${esc(c.type)}${c.source ? ' · added from ' + esc(c.source) : ''}${c.phone ? ' · ' + esc(c.phone) : ''}${c.phone2 ? ' / ' + esc(c.phone2) : ''}${c.location ? ' · ' + esc(c.location) : ''}${c.contact_person ? ' · contact: ' + esc(c.contact_person) : ''}</div></div>
-      <div class="actions"><a class="btn" href="#/customers">All customers</a>${canEdit('customers') ? '<button class="btn" type="button" id="edit-c">Edit details</button>' : ''}${waLink(c.phone) ? '<button class="btn" type="button" id="wa-one">WhatsApp</button>' : ''}${canEdit('calls') ? '<button class="btn" type="button" id="call-one">Log a call</button>' : ''}
+      <div class="actions"><a class="btn" href="#/customers">All customers</a>${canEdit('customers') ? '<button class="btn" type="button" id="edit-c">Edit details</button>' : ''}${waLink(c.phone) && canEdit('customers') ? '<button class="btn" type="button" id="wa-one">WhatsApp</button>' : ''}${canEdit('calls') ? '<button class="btn" type="button" id="call-one">Log a call</button>' : ''}
         ${c.phone && canEdit('sales') && !['dispatch', 'online'].includes(state.me.role) ? `<a class="btn primary" href="#/sales?new=1&phone=${encodeURIComponent(c.phone)}">Record a sale</a>` : ''}</div></div>
     ${c.address ? `<p class="muted">${esc(c.address)}${c.pin ? ' · PIN ' + esc(c.pin) : ''}</p>` : ''}
     ${c.notes ? `<div class="notice info">${esc(c.notes)}</div>` : ''}
-    ${c.needs && c.needs.length ? `<div class="notice warn"><strong>Update needed:</strong> ${c.needs.map(r => `${esc(r)}: ${esc(REASON_HELP[r])}`).join(' ')} Use <strong>Edit details</strong>${c.needs.some(r => r.startsWith('Name')) ? ', or confirm the name is right' : ''}.${c.needs.some(r => r.startsWith('Name')) && c.name !== 'Name not known' ? ' <button class="btn small" type="button" id="name-ok">Name is correct</button>' : ''}</div>` : ''}
+    ${c.needs && c.needs.length ? `<div class="notice warn"><strong>Update needed:</strong> ${c.needs.map(r => `${esc(r)}: ${esc(REASON_HELP[r])}`).join(' ')} ${canEdit('customers') ? `Use <strong>Edit details</strong>${c.needs.some(r => r.startsWith('Name')) ? ', or confirm the name is right' : ''}.` : ''}${canEdit('customers') && c.needs.some(r => r.startsWith('Name')) && c.name !== 'Name not known' ? ' <button class="btn small" type="button" id="name-ok">Name is correct</button>' : ''}</div>` : ''}
     <div class="kpis">
       ${kpi('Total orders', c.total_orders)}
       ${kpi('Total purchase amount', inr(c.total_purchase_amount))}

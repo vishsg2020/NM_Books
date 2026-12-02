@@ -1062,3 +1062,18 @@ test('2 Dec 2026: counts next to menu items — what is waiting for each person,
   assert.deepEqual(ok(await V.get('/api/menu-counts'), 200), {});
   assert.equal((await anon.get('/api/menu-counts')).status, 401);
 });
+
+test('2 Dec 2026: View only — the person reads the new access on the next request; changes are refused with "view-only"', async () => {
+  const d = (await A.get('/api/access')).data;
+  const g = JSON.parse(JSON.stringify(d.grid)); g.telesales.customers = 'view';
+  ok(await A.send('PUT', '/api/access', { grid: g, reason: 'view-only check' }), 200);
+  try {
+    const me = (await T.get('/api/me')).data.user; assert.equal(me.perms.customers, 'view'); // what the menu and buttons are drawn from
+    const cust = await db.get(`SELECT id FROM customers WHERE name = 'First Customer'`);
+    const r = await T.post(`/api/customers/${cust.id}/messages`, { kind: 'feedback' });
+    assert.equal(r.status, 403); assert.match(r.data.error, /view-only/);
+    assert.equal((await T.post('/api/feedback/links', { customer_ids: [cust.id] })).status, 403);
+  } finally {
+    ok(await A.send('PUT', '/api/access', { grid: d.grid, reason: 'back' }), 200);
+  }
+});
