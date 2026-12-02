@@ -340,8 +340,25 @@ module.exports = (app, { db, perm, requireAdmin, access }) => {
     const lists = await db.all(`SELECT l.id, l.name, l.closed_at, m.status FROM follow_up_members m JOIN follow_up_lists l ON l.id = m.list_id
       WHERE m.customer_id = ? ORDER BY l.id DESC`, [c.id]);
     const delivery_checks = await require('./delivery').checksFor(db, { customerId: c.id });
-    res.json({ ...c, sales, payments, books, calls, messages, feedback, lists, delivery_checks });
+    // Every feedback link sent to this customer: answered or not, and whether it was switched off.
+    const feedback_links = await db.all(`SELECT f.id, f.requested_at, f.submitted_at, f.switched_off_at, u.name AS requested_by_name, o.name AS switched_off_by_name
+      FROM feedback f LEFT JOIN users u ON u.id = f.requested_by LEFT JOIN users o ON o.id = f.switched_off_by WHERE f.customer_id = ? ORDER BY f.id DESC`, [c.id]);
+    res.json({ ...c, sales, payments, books, calls, messages, feedback, feedback_links, lists, delivery_checks });
   });
+
+  // The Admin switches a feedback link off (for example one sent to the wrong number), or back on. Kept in the audit trail.
+  for (const [path, on] of [['switch-off', false], ['switch-on', true]]) {
+    app.post(`/api/feedback/:id/${path}`, requireAdmin, async (req, res) => {
+      const f = await db.get('SELECT id, customer_id, switched_off_at FROM feedback WHERE id = ?', [idParam(req.params.id)]);
+      if (!f) throw notFound('Feedback link');
+      if (!on === !!f.switched_off_at) return res.json({ ok: true, switched_off: !on });
+      await db.tx(async t => {
+        await t.run('UPDATE feedback SET switched_off_at = ?, switched_off_by = ?, updated_at = now_iso() WHERE id = ?', on ? [null, null, f.id] : [new Date().toISOString(), req.user.id, f.id]);
+        await audit(t, req.user, 'feedback', f.id, on ? 'link_switched_on' : 'link_switched_off', { customer_id: f.customer_id, switched_off: !!f.switched_off_at }, { customer_id: f.customer_id, switched_off: !on });
+      });
+      res.json({ ok: true, switched_off: !on });
+    });
+  }
 
   app.patch('/api/customers/:id', perm('customers'), async (req, res) => {
     const before = await db.get('SELECT id, name, phone, phone_norm, phone2, phone2_norm, address, location, state, pin, type, contact_person, name_ok FROM customers WHERE id = ?', [idParam(req.params.id)]);

@@ -207,7 +207,7 @@ module.exports = (app, { db, perm, customerQuery, queryArgs, ownId = async () =>
     const out = {};
     await db.tx(async t => {
       const known = new Set((await t.all('SELECT id FROM customers WHERE id = ANY(?::int[])', [ids])).map(r => r.id));
-      for (const r of await t.all(`SELECT DISTINCT ON (customer_id) customer_id, token FROM feedback WHERE customer_id = ANY(?::int[]) AND submitted_at IS NULL
+      for (const r of await t.all(`SELECT DISTINCT ON (customer_id) customer_id, token FROM feedback WHERE customer_id = ANY(?::int[]) AND submitted_at IS NULL AND switched_off_at IS NULL
           AND requested_at > to_char((now() - interval '30 days') AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS') ORDER BY customer_id, id DESC`, [ids])) out[r.customer_id] = r.token;
       for (const id of ids) {
         if (out[id] || !known.has(id)) continue;
@@ -280,6 +280,7 @@ function publicRoutes(app, db) {
     if (!TOKEN.test(String(token))) throw new HttpError(404, 'This feedback link is not valid');
     const f = await db.get(`SELECT f.*, c.name, c.location, c.state FROM feedback f JOIN customers c ON c.id = f.customer_id WHERE f.token = ?`, [token]);
     if (!f) throw new HttpError(404, 'This feedback link is not valid');
+    if (f.switched_off_at) throw new HttpError(410, 'This link is no longer in use.', { off: true });
     return f;
   };
   const editable = f => !f.submitted_at || Date.now() - Date.parse(f.submitted_at) < CHANGE_DAYS * 864e5;
@@ -304,6 +305,7 @@ function publicRoutes(app, db) {
     };
   };
   const send = async (res, token) => { res.set('Cache-Control', 'no-store'); res.json(await view(await load(token))); };
+  app.use('/api/public/feedback', (_req, res, next) => { res.set('X-Robots-Tag', 'noindex, nofollow'); next(); });
   app.get('/api/public/feedback/:token', async (req, res) => send(res, req.params.token));
   app.post('/api/public/feedback/:token', async (req, res) => {
     const f = await load(req.params.token);

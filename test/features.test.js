@@ -1013,3 +1013,31 @@ test('2 Dec 2026: migrations run on a database that already holds data (from 001
     } finally { await pool.end(); await local.stop(); fs.rmSync(old, { recursive: true, force: true }); }
   }
 });
+
+test('2 Dec 2026: feedback links — hidden from search engines; the Admin switches one off (and on again)', async () => {
+  const cust = await db.get(`SELECT id FROM customers WHERE name = 'First Customer'`);
+  const r = ok(await A.post('/api/feedback/links', { customer_ids: [cust.id] }), 200);
+  const token = r.links[cust.id];
+  assert.ok(/^[A-Za-z0-9_-]{10,}$/.test(String(token)), JSON.stringify(r));
+  const page = await fetch(`${base}/f/${token}`);
+  assert.equal(page.status, 200); assert.match(page.headers.get('x-robots-tag'), /noindex/); assert.match(await page.text(), /name="robots" content="noindex"/);
+  const pub = await fetch(`${base}/api/public/feedback/${token}`); assert.equal(pub.status, 200); assert.match(pub.headers.get('x-robots-tag'), /noindex/);
+  const link = await db.get('SELECT id FROM feedback WHERE token = ?', [token]);
+  assert.ok((await A.get(`/api/customers/${cust.id}`)).data.feedback_links.some(l => l.id === link.id && !l.switched_off_at));
+  // only the Admin
+  assert.equal((await M.post(`/api/feedback/${link.id}/switch-off`, {})).status, 403);
+  ok(await A.post(`/api/feedback/${link.id}/switch-off`, {}), 200);
+  const off = await fetch(`${base}/api/public/feedback/${token}`);
+  assert.equal(off.status, 410); const body = await off.json(); assert.equal(body.off, true); assert.ok(!JSON.stringify(body).includes('First'));
+  const post = await fetch(`${base}/api/public/feedback/${token}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'nm-app' }, body: JSON.stringify({ stars: 5 }) });
+  assert.equal(post.status, 410);
+  const after = (await A.get(`/api/customers/${cust.id}`)).data.feedback_links.find(l => l.id === link.id);
+  assert.ok(after.switched_off_at); assert.equal(after.switched_off_by_name, 'Asha Admin');
+  const log = (await db.all(`SELECT action FROM audit_events WHERE entity = 'feedback' AND entity_id = ?`, [String(link.id)])).map(x => x.action);
+  assert.ok(log.includes('link_switched_off'), JSON.stringify(log));
+  // a new link for this customer is a new one, not the switched-off one
+  const again = ok(await A.post('/api/feedback/links', { customer_ids: [cust.id] }), 200);
+  assert.notEqual(again.links[cust.id], token);
+  ok(await A.post(`/api/feedback/${link.id}/switch-on`, {}), 200);
+  assert.equal((await fetch(`${base}/api/public/feedback/${token}`)).status, 200);
+});

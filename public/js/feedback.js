@@ -35,7 +35,7 @@ const TXT = {
     good: 'സന്തോഷം! 😊', sorry: 'ക്ഷമിക്കണം 🙏 ഞങ്ങൾ മെച്ചപ്പെടാം.', c_liked: 'ഏറ്റവും ഇഷ്ടപ്പെട്ടത് എന്താണ്?', c_age: 'കുട്ടിയുടെ പ്രായം?',
     c_comment: 'അവസാനമായി, കുറച്ചു വാക്കുകളിൽ പറയാമോ?', c_thanks: n => `നന്ദി${n ? ' ' + n : ''}! 🙏 ഇത് വായിച്ചപ്പോൾ വലിയ സന്തോഷം.`,
     c_ask: 'ഒരു കാര്യം ചോദിച്ചോട്ടെ? ഈ വാക്കുകൾ ഞങ്ങളുടെ വെബ്സൈറ്റിൽ ഇങ്ങനെ കാണിക്കട്ടെ?', pick: 'തിരഞ്ഞെടുത്ത് അയയ്ക്കുക', type: 'ടൈപ്പ് ചെയ്യുക…',
-    not_valid: 'ക്ഷമിക്കണം', not_valid_text: 'Nalla Malayalam-ൽ നിന്ന് WhatsApp-ൽ കിട്ടിയ ലിങ്ക് ആണെങ്കിൽ അവിടെ മറുപടി അയയ്ക്കൂ, ഞങ്ങൾ സഹായിക്കാം.',
+    not_valid: 'ക്ഷമിക്കണം', off: 'നന്ദി', off_text: 'ഈ ലിങ്ക് ഇനി ഉപയോഗത്തിലില്ല.', not_valid_text: 'Nalla Malayalam-ൽ നിന്ന് WhatsApp-ൽ കിട്ടിയ ലിങ്ക് ആണെങ്കിൽ അവിടെ മറുപടി അയയ്ക്കൂ, ഞങ്ങൾ സഹായിക്കാം.',
   },
   en: {
     brand: 'Nalla Malayalam', other: 'മലയാളം', how: n => `How are you finding the books${n ? ', ' + n : ''}?`, tap: 'Tap a star',
@@ -62,7 +62,7 @@ const TXT = {
     good: 'Lovely! 😊', sorry: "Sorry 🙏 we'll do better.", c_liked: 'What do you like most?', c_age: "And your child's age?",
     c_comment: 'Last one: tell us in a few words?', c_thanks: n => `Thank you${n ? ' ' + n : ''}! 🙏 That made our day.`,
     c_ask: 'Can I ask one thing? May we show your words on our website, like this?', pick: 'Pick, then send', type: 'Type…',
-    not_valid: 'Sorry', not_valid_text: "If you got this link from Nalla Malayalam on WhatsApp, reply there and we'll help.",
+    not_valid: 'Sorry', off: 'Thank you', off_text: 'This link is no longer in use.', not_valid_text: "If you got this link from Nalla Malayalam on WhatsApp, reply there and we'll help.",
   },
 };
 // Answer choices: the stored value is the English text; Malayalam label and a picture for each.
@@ -94,7 +94,7 @@ const starsHtml = n => `${'★'.repeat(n)}<span class="off">${'★'.repeat(5 - n
 async function api(method, path = '', body) {
   const r = await fetch(`/api/public/feedback/${encodeURIComponent(token)}${path}`, { method, headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'nm-app' }, body: body && JSON.stringify(body), keepalive: path === '/review-click' });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
+  if (!r.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Please try again.'), { off: !!data.off });
   return data;
 }
 
@@ -327,5 +327,8 @@ api('GET').then(v => {
 }).catch(e => {
   lang = store.get('nm-fb-lang') === 'en' ? 'en' : 'ml';
   document.body.className = 'fp fp-A';
-  box.innerHTML = `<div class="fp-wrap">${top().replace(langBtn(), '')}<div class="fp-pad"><h1 class="fp-h1">${t('not_valid')}</h1><p>${esc(e.message)}</p><p class="fp-muted">${t('not_valid_text')}</p></div></div>`;
+  // A link the team switched off (sent to the wrong number, say): a short polite note, nothing about the customer.
+  box.innerHTML = e.off
+    ? `<div class="fp-wrap">${top().replace(langBtn(), '')}<div class="fp-pad"><h1 class="fp-h1">${t('off')}</h1><p>${t('off_text')}</p><p class="fp-muted">${t('not_valid_text')}</p></div></div>`
+    : `<div class="fp-wrap">${top().replace(langBtn(), '')}<div class="fp-pad"><h1 class="fp-h1">${t('not_valid')}</h1><p>${esc(e.message)}</p><p class="fp-muted">${t('not_valid_text')}</p></div></div>`;
 });

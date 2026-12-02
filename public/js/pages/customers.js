@@ -199,7 +199,7 @@ export async function renderProfile(page, { id }) {
     ${c.delivery_checks && c.delivery_checks.length ? `<section class="panel top-gap" id="p-delivery"><h2>Delivery check</h2>${checksList(c.delivery_checks)}</section>` : ''}
     <section class="panel top-gap" id="p-calls"><h2>Calls and follow-ups</h2>${callsTable(c.calls, { who: false, empty: 'No calls recorded for this person' })}</section>
     <div class="cols top-gap">
-      <div><section class="panel"><h2>Feedback</h2>${c.feedback.length ? c.feedback.map(feedbackCard).join('') : '<p class="muted">No feedback yet. Send a feedback request with the WhatsApp button.</p>'}</section></div>
+      <div><section class="panel"><h2>Feedback</h2>${c.feedback.length ? c.feedback.map(feedbackCard).join('') : '<p class="muted">No feedback yet. Send a feedback request with the WhatsApp button.</p>'}${linksList(c.feedback_links || [])}</section></div>
       <div><section class="panel"><h2>WhatsApp messages</h2>${table([
         { label: 'When', cell: x => esc(fmtStamp(x.created_at)) },
         { label: 'Message', cell: x => `${esc(KIND_NAME()[x.kind] || x.kind)}${x.book_name ? `<span class="sub">${esc(x.book_name)}</span>` : ''}${x.list_name ? `<span class="sub">List: ${esc(x.list_name)}</span>` : ''}` },
@@ -210,6 +210,13 @@ export async function renderProfile(page, { id }) {
   const reload = () => renderProfile(page, { id });
   wireCallActions(page.querySelector('#p-calls'), () => c.calls, reload);
   page.querySelector('#call-one')?.addEventListener('click', () => callForm({ phone: c.phone, name: c.name, after: reload }));
+  page.querySelector('#fb-links')?.addEventListener('click', async e => {
+    const b = e.target.closest('[data-link-off],[data-link-on]'); if (!b) return;
+    const off = b.dataset.linkOff !== undefined, id = off ? b.dataset.linkOff : b.dataset.linkOn;
+    if (off && !confirmOff(b)) return;
+    b.disabled = true;
+    try { await api('POST', `/api/feedback/${id}/${off ? 'switch-off' : 'switch-on'}`, {}); toast(off ? 'Link switched off' : 'Link switched on again'); reload(); } catch (x) { b.disabled = false; toast(x.message, 'error'); }
+  });
   page.querySelector('#c-sales').addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (b) openSale(b.dataset.open, reload); });
   page.querySelector('#wa-one')?.addEventListener('click', () => whatsappDrawer([c], { after: reload }));
   page.querySelector('#name-ok')?.addEventListener('click', async () => { await api('PATCH', `/api/customers/${c.id}`, { name_ok: true }); toast('Name confirmed'); reload(); });
@@ -234,6 +241,18 @@ export async function renderProfile(page, { id }) {
 }
 
 
+/** Feedback links sent to this customer, with Switch off (Admin) for one sent to the wrong number. */
+const linksList = links => (links.length ? `<div class="fb-links top-gap" id="fb-links"><h3>Feedback links sent</h3><ul>${links.map(l => `<li>
+  <span>${esc(fmtStamp(l.requested_at))}${l.requested_by_name ? ` · ${esc(l.requested_by_name)}` : ''}</span>
+  ${l.switched_off_at ? `${pill('Switched off', 'red').__raw}<span class="muted small"> ${esc(fmtStamp(l.switched_off_at))}${l.switched_off_by_name ? ' · ' + esc(l.switched_off_by_name) : ''}</span>` : l.submitted_at ? pill('Answered', 'green').__raw : pill('Not answered yet').__raw}
+  ${isAdmin() ? (l.switched_off_at ? `<button class="btn small" type="button" data-link-on="${l.id}">Switch on again</button>` : `<button class="btn small" type="button" data-link-off="${l.id}">Switch off this link</button>`) : ''}</li>`).join('')}</ul></div>` : '');
+/** A second tap confirms (no browser dialogs). */
+function confirmOff(b) {
+  if (b.dataset.sure) return true;
+  b.dataset.sure = '1'; b.textContent = 'Tap again to switch off'; b.classList.add('danger');
+  setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Switch off this link'; b.classList.remove('danger'); } }, 4000);
+  return false;
+}
 const KIND_NAME = () => Object.fromEntries((state.messageKinds || []).map(([k, l]) => [k, l]));
 const starText = n => '★'.repeat(n) + '☆'.repeat(5 - n);
 export const feedbackCard = f => `<div class="fb-item"><div><span class="stars-s" aria-label="${f.stars} out of 5 stars">${starText(f.stars)}</span> <span class="muted small">${esc(fmtStamp(f.submitted_at))}</span>
