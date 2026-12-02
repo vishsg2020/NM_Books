@@ -1,5 +1,6 @@
 import { get, esc, html, raw, inr, fmtDate, fmtMonth, pill, state, table, options, parseHash, setQuery, formData, qs, addDays, canEdit, canView } from '../core.js';
 import { columnChart, barList } from '../charts.js';
+import { raceCard, teamCard, placeAll } from './targets.js';
 
 const metric = (label, value, href, tone = '') =>
   `<a class="metric ${tone}" href="${href}"><span class="metric-label">${esc(label)}</span><span class="metric-value">${esc(value)}</span></a>`;
@@ -32,8 +33,12 @@ export async function render(page) {
   const rf = ['admin', 'manager'].includes(state.me.role) && canEdit('sales') ? await get('/api/refunds/waiting').catch(() => []) : [];
   const rfNote = rf.length ? `<div class="notice warn"><strong>${rf.length} refund${rf.length === 1 ? '' : 's'} to confirm.</strong> Books came back on orders that were paid. <a href="#/sales?payment_status=refund">See them</a></div>` : '';
   const m = d.metrics; const month = fmtMonth(d.month); const m1 = `${d.month}-01`;
+  // Targets and bonus (3 Dec 2026): the person's own race, at the top when they have a target this month.
+  const race = (await get('/api/targets/me').catch(() => ({ race: null }))).race;
+  const raceHtml = race ? raceCard(race) : '';
+  const team = ['admin', 'manager'].includes(state.me.role) && canEdit('targets');
   const head = `<div class="page-head"><div><h1>Good to see you, ${esc(state.me.name.split(' ')[0])}</h1><div class="sub">${esc(fmtDate(d.today))}</div></div>
-    ${canEdit('sales') && !['dispatch', 'online'].includes(state.me.role) ? '<div class="actions"><a class="btn primary" href="#/sales?new=1">Record a sale</a></div>' : ''}</div>` + reminder + scNote + rfNote;
+    ${canEdit('sales') && !['dispatch', 'online'].includes(state.me.role) ? '<div class="actions"><a class="btn primary" href="#/sales?new=1">Record a sale</a></div>' : ''}</div>` + reminder + scNote + rfNote + raceHtml + (team ? '<div id="team-race"></div>' : '');
   const dispatchGroup = () => group('Orders to dispatch', [
     metric('Awaiting packing', m.awaiting_packing, '#/sales?status=Confirmed', m.awaiting_packing ? 'attention' : ''),
     metric('Packing', m.packing, '#/sales?status=Packing'),
@@ -45,6 +50,7 @@ export async function render(page) {
     page.innerHTML = head + `<div class="metric-groups">${dispatchGroup()}
       ${group('Stock', [metric('Books at or below minimum', m.low_stock, '#/books?low=1', m.low_stock ? 'attention' : '')])}</div>
       <section class="panel"><h2>Low stock</h2>${lowStockTable(d.low_stock)}</section>`;
+    placeAll(page);
     return;
   }
 
@@ -67,6 +73,7 @@ export async function render(page) {
   if (mine) {
     page.innerHTML = head + `<div class="metric-groups">${salesGroups.join('')}</div>
       <section class="panel"><h2>My recent sales</h2>${recentTable(d.recent, false)}</section>`;
+    placeAll(page);
     return;
   }
   page.innerHTML = head + `<div class="metric-groups">${salesGroups.join('')}
@@ -82,6 +89,8 @@ export async function render(page) {
       <section class="panel"><h2>Recent sales</h2>${recentTable(d.recent, true)}</section>
       <section class="panel"><h2>Low stock</h2>${lowStockTable(d.low_stock)}</section>
     </div>`;
+  placeAll(page);
+  if (team) await teamCard(page.querySelector('#team-race'));
   if (canView('reports')) await renderTrends(page.querySelector('#trends'), d.today);
 }
 

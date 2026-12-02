@@ -46,7 +46,7 @@ test('roles & access: the Manager cannot reach users, roles or settings', async 
   // and keeps everything else it had
   for (const url of ['/api/sales', '/api/customers', '/api/calls', '/api/inventory/movements', '/api/profit', '/api/dashboard/trends', '/api/users/salespeople']) assert.equal((await M.get(url)).status, 200, url);
   const me = (await M.get('/api/me')).data.user.perms;
-  assert.deepEqual(me, { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', books: 'view', stock: 'view', stockcount: 'edit', profit: 'view', reports: 'view', insights: 'view', prices: 'view' });
+  assert.deepEqual(me, { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', books: 'view', stock: 'view', stockcount: 'edit', profit: 'view', reports: 'view', insights: 'view', prices: 'view', targets: 'edit' });
 });
 
 test('roles & access: the Admin changes the grid, it applies at once, View and Edit are kept apart; Reset to defaults', async () => {
@@ -1058,7 +1058,7 @@ test('2 Dec 2026: counts next to menu items — what is waiting for each person,
   assert.equal(a.sales || 0, (await A.get('/api/refunds/waiting')).data.length);
   assert.equal(a.customers || 0, (await A.get('/api/website-reviews')).data.counts.waiting);
   // Report Viewer acts on nothing
-  const V = client(); await V.login('v@x.in');
+  const V = client(); await V.login('dv@x.in');
   assert.deepEqual(ok(await V.get('/api/menu-counts'), 200), {});
   assert.equal((await anon.get('/api/menu-counts')).status, 401);
 });
@@ -1088,4 +1088,82 @@ test('3 Dec 2026: Hot leads only — on the calls list and on Follow-ups to make
   assert.ok(ok(await T.get('/api/calls/followups'), 200).rows.some(c => c.customer_name === 'Warm One'));
   const mfu = ok(await M.get('/api/calls/followups?hot=1'), 200).rows; // the Manager too, with or without a sales person
   assert.ok(mfu.every(c => c.hot_lead) && mfu.some(c => c.customer_name === 'Hot One'));
+});
+
+test('3 Dec 2026: targets and bonus — paid orders, steps, big-order extras, the bonus held, awards and results', async () => {
+  // the Book Master's series and Nalla Malayalam (sets count as their books)
+  const book = async (sku, category) => ok(await A.post('/api/books', { sku, name: sku, category, price: 100, opening_stock: 200 }));
+  const s1a = await book('TG-S1A', 'Kuttivayana Series 1'), s1b = await book('TG-S1B', 'Kuttivayana Series 1');
+  const s2a = await book('TG-S2A', 'Kuttivayana Series 2'), s3a = await book('TG-S3A', 'Kuttivayana Series 3');
+  const n1 = await book('TG-NM1', 'Nalla Malayalam'), n2 = await book('TG-NM2', 'Nalla Malayalam');
+  const pack = async (sku, items) => ok(await A.post('/api/books', { sku, name: sku, category: 'Kuttivayana', kind: 'Pack', price: 300, mrp: 300, items: items.map(b => ({ book_id: b.id, qty: 1 })) }));
+  const kvs12 = await pack('TG-KVS12', [s1a, s1b, s2a]), nmb = await pack('TG-NMB', [n1, n2]), lib = await pack('TG-LIB', [n1, n2, s1a, s1b, s2a, s3a]);
+  // the plan: start this month (the tests pin today to 16 Nov 2026)
+  const plan = { start_month: '2026-11', default_target: 10, steps: [[2, 100], [4, 300], [6, 600]], extras: { two_series: 20, kvs_all: 40, nm_kvs: 50, library: 75 }, overdue_days: 30 };
+  assert.equal((await M.send('PUT', '/api/targets/plan', plan)).status, 403);
+  ok(await A.send('PUT', '/api/targets/plan', plan), 200);
+  // a Tele-sales person with no target sees no race
+  const P = client(); const pid = ok(await A.post('/api/users', { name: 'Priya Tele', email: 'p2@x.in', password: pw, role: 'telesales' })).id; await P.login('p2@x.in');
+  assert.equal(ok(await P.get('/api/targets/me'), 200).race, null);
+  // only the Admin sets targets, only for Tele-sales, only until the month ends
+  assert.equal((await M.send('PUT', `/api/targets/${pid}/2026-11`, { orders: 6 })).status, 403);
+  assert.equal((await A.send('PUT', `/api/targets/${pid}/2026-10`, { orders: 6 })).status, 400);
+  assert.equal((await A.send('PUT', `/api/targets/${ids.manager}/2026-11`, { orders: 6 })).status, 400);
+  ok(await A.send('PUT', `/api/targets/${pid}/2026-11`, { orders: 6 }), 200);
+  assert.ok((await A.get('/api/targets?month=2026-11')).data.people.some(p => p.id === pid && p.target === 6));
+  // orders: paid ones count; one per order, extras by the books inside
+  let n = 0;
+  const sell = async (items, { pay = true } = {}) => {
+    const s = ok(await P.post('/api/sales', { customer_name: 'Race Customer ' + (++n), customer_phone: '97000' + String(10000 + n), address: 'House 3, Race Road', state: 'Kerala', location: 'Thrissur', pin: '680001', payment_method: 'UPI', amount_received: 0, items: items.map(b => ({ book_id: b.id, qty: 1 })) }));
+    if (pay) ok(await P.post(`/api/sales/${s.id}/payments`, { amount: s.total_amount, method: 'UPI' }));
+    return s;
+  };
+  await sell([s1a]);                  // a normal order: counts, no extra
+  const o2 = await sell([kvs12]);     // two series: +20
+  await sell([nmb, s3a]);             // Nalla Malayalam with a Kuttivayana series: +50
+  const o4 = await sell([lib]);       // the complete library: +75
+  const o5 = await sell([s2a], { pay: false }); // not paid yet: does not count
+  let race = ok(await P.get('/api/targets/me'), 200).race;
+  assert.equal(race.orders, 4); assert.equal(race.target, 6); assert.equal(race.step.orders, 4); assert.equal(race.bonus, 300);
+  assert.equal(race.next_step.orders, 6); assert.equal(race.to_next, 2); assert.equal(race.earnings.next.amount, 300);
+  assert.equal(race.extras_amount, 145); assert.equal(race.extras_count, 3);
+  assert.deepEqual(race.badges.map(b => b.pct), [50]); assert.equal(race.streak, 1);
+  assert.equal(race.hold, null); assert.equal(race.earnings.bonus, 300);
+  // straight after a sale: the extra it earned, for that person only
+  assert.deepEqual(ok(await P.get(`/api/targets/extra/${o4.id}`), 200).extra, { label: 'Complete library', amount: 75 });
+  assert.equal(ok(await P.get(`/api/targets/extra/${o2.id}`), 200).extra.amount, 20);
+  assert.equal(ok(await T.get(`/api/targets/extra/${o4.id}`), 200).extra, null);
+  // a COD-style late payment counts in the month the order was placed
+  ok(await P.post(`/api/sales/${o5.id}/payments`, { amount: o5.total_amount, method: 'Cash' }));
+  race = (await P.get('/api/targets/me')).data.race; assert.equal(race.orders, 5); assert.deepEqual(race.badges.map(b => b.pct), [50, 75]);
+  // money owed on an order older than 30 days holds the bonus
+  const old = await sell([s1b], { pay: false });
+  await db.run(`UPDATE sales SET sale_date = '2026-10-01' WHERE id = ?`, [old.id]);
+  race = (await P.get('/api/targets/me')).data.race;
+  assert.ok(race.hold && /older than 30 days/.test(race.hold.why)); assert.equal(race.earnings.bonus, 0); assert.equal(race.earnings.bonus_waiting, 300);
+  // the board and awards: Admin and Manager
+  assert.equal((await T.get('/api/targets/board')).status, 403);
+  const board = ok(await M.get('/api/targets/board?month=2026-11'), 200);
+  const row = board.rows.find(r => r.user_id === pid); assert.equal(row.orders, 5);
+  const fast = board.suggestions.find(s => s.user_id === pid && s.kind === 'fastest_50'); assert.ok(fast, JSON.stringify(board.suggestions));
+  ok(await M.post('/api/targets/awards', { user_id: pid, month: '2026-11', kind: 'fastest_50' }));
+  assert.equal((await M.post('/api/targets/awards', { user_id: pid, month: '2026-11', kind: 'fastest_50' })).status, 400);
+  ok(await A.post('/api/targets/awards', { user_id: pid, month: '2026-11', kind: 'zero_mistakes', note: 'Not one wrong address' }));
+  const big = (await M.get('/api/targets/board?month=2026-11')).data.suggestions.find(s => s.user_id === pid && s.kind.startsWith('biggest_order'));
+  ok(await M.post('/api/targets/awards/skip', { user_id: pid, month: '2026-11', kind: big.kind }));
+  assert.ok(!(await M.get('/api/targets/board?month=2026-11')).data.suggestions.some(s => s.kind === big.kind || s.kind === 'fastest_50'));
+  race = (await P.get('/api/targets/me')).data.race;
+  assert.deepEqual(race.awards.map(a => a.title).sort(), ['Fastest to 50%', 'Zero mistakes']);
+  // results: Report Viewer reads them; Tele-sales does not; Excel for those who can
+  const V = client(); await V.login('dv@x.in');
+  const res = ok(await V.get('/api/targets/results?month=2026-11'), 200);
+  const mine = res.rows.find(r => r.user_id === pid);
+  assert.equal(mine.orders, 5); assert.equal(mine.waiting, 300 + 145); assert.equal(mine.to_pay, 0); assert.equal(res.final, false);
+  assert.equal((await V.get('/api/targets/board?month=2026-11')).status, 403);
+  assert.equal((await T.get('/api/targets/results?month=2026-11')).status, 403);
+  const x = await fetch(`${base}/api/targets/results.xlsx?month=2026-11`, { headers: { Cookie: A.cookie(), 'X-Requested-With': 'nm-app' } });
+  assert.equal(x.status, 200); assert.match(x.headers.get('content-type'), /spreadsheetml/);
+  // in the audit trail
+  assert.ok(await db.get(`SELECT 1 FROM audit_events WHERE entity = 'target' AND action = 'target_set' AND entity_id = ?`, [pid]));
+  assert.ok(await db.get(`SELECT 1 FROM audit_events WHERE entity = 'award' AND action = 'award_given'`));
 });

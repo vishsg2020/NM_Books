@@ -15,6 +15,7 @@ import * as followups from './pages/followups.js';
 import * as insights from './pages/insights.js';
 import * as pricelist from './pages/pricelist.js';
 import * as delivery from './pages/delivery.js';
+import * as targets from './pages/targets.js';
 
 const app = document.getElementById('app');
 // Each menu item shows when the role can view one of its areas (Settings → Roles & access). Settings is Admin only.
@@ -36,6 +37,7 @@ const NAV = [
     { path: 'calls', label: 'Calls', area: 'calls' },
     { path: 'callreport', label: 'Tele-sales report', area: ['calls', 'reports'] },
     { path: 'insights', label: 'Insights', area: 'insights' },
+    { path: 'targets', label: 'Targets & bonus', area: 'targets' },
   ] },
   { group: 'Books', items: [
     { path: 'books', label: 'Book Master', area: 'books' },
@@ -53,7 +55,7 @@ const showItem = i => (i.admin ? isAdmin() : canView(i.area)) && (!i.only || sta
 const PAGE_AREA = {
   dashboard: { area: 'dashboard' }, sales: { area: 'sales', edits: true }, customers: { area: 'customers', edits: true }, customer: { area: 'customers', edits: true }, followups: { area: 'customers', edits: true }, insights: { area: 'insights' }, prices: { area: 'prices' }, delivery: { area: 'delivery', edits: true },
   dispatch: { area: ['dispatch', 'reports'], edits: 'dispatch' }, webimport: { area: 'webimport', edits: true }, calls: { area: 'calls', edits: true },
-  callreport: { area: ['calls', 'reports'] }, books: { area: 'books', edits: true },
+  callreport: { area: ['calls', 'reports'] }, targets: { area: 'targets' }, books: { area: 'books', edits: true },
   inventory: { area: 'stock', edits: true }, stockcount: { area: 'stockcount', edits: true }, profit: { area: 'profit', edits: true }, settings: { admin: true }, users: { admin: true },
 };
 
@@ -66,6 +68,7 @@ const ROUTES = {
   insights: insights.render,
   prices: pricelist.render,
   delivery: delivery.render,
+  targets: targets.render,
   calls: calls.renderList,
   profit: profit.render,
   settings: settings.render,
@@ -212,6 +215,7 @@ async function route() {
   const { parts, query } = parseHash();
   const name = parts[0] || 'dashboard';
   const page = document.getElementById('page');
+  if (!page) return; // signing in: the menu is not drawn yet (boot() routes once it is)
   document.querySelectorAll('[data-nav]').forEach(a => a.toggleAttribute('aria-current', false));
   const navName = { customer: 'customers' }[name] || name;
   document.querySelector(`[data-nav="${navName}"]`)?.setAttribute('aria-current', 'page');

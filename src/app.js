@@ -118,6 +118,7 @@ function createApp(db) {
   require('./routes/delivery')(app, ctx);
   require('./routes/reviews')(app, ctx);
   require('./routes/counts')(app, ctx);
+  require('./routes/targets')(app, ctx);
   require('./routes/demo')(app, ctx);
 
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found')));

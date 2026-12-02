@@ -1,6 +1,7 @@
 // Record a sale: Tele-sales, or an Exhibition (saved as an Onsite sale).
 // Since 30 Nov 2026 online orders come in with the monthly uploads and visits to schools and bookstores are not recorded.
 import { api, get, esc, html, raw, inr, drawer, onSubmit, options, toast, state, myChannel, todayLocal, uid, debounce, fmtDate, STATES, districtField, wide, canEdit } from '../core.js';
+import { extraToast } from './targets.js';
 
 // The form has two shapes: a Tele-sales order, and an Exhibition sale at a book fair (handed over on the spot).
 const lastFair = () => { try { return localStorage.getItem('nm-last-exhibition') || ''; } catch { return ''; } };
@@ -200,6 +201,7 @@ export async function saleForm({ customer = null, after = () => {}, callId = nul
         if (channel === 'Exhibition') { body.handed_over = true; if (v.location_name) keepFair(v.location_name.trim()); }
         const sale = await api('POST', '/api/sales', body);
         close(); toast(`${sale.sale_no} saved`); after(sale);
+        extraToast(sale.id); // a big order that counts for the person's target: show what it earned them
       });
     },
   });
