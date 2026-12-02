@@ -42,6 +42,27 @@ LOCAL_DB_DIR=data/demo-pg npm start
 | Auth | bcrypt passwords; a random session token in an httpOnly SameSite cookie, only its hash stored |
 | Frontend | Plain ES modules, no build step, self-hosted fonts, strict Content-Security-Policy |
 
+### Stage and live (written down 2 Dec 2026)
+
+| | Live | Stage |
+|---|---|---|
+| Address | https://nm-books.netlify.app | https://stage--nm-books.netlify.app |
+| Built from | branch `main` (Netlify production) | branch `stage` (Netlify branch deploy) |
+| Build | `npm test && npm run migrate` | the same |
+| Database | the one Supabase project (`DATABASE_URL` for Production) | **the same database** (`DATABASE_URL` for Branch deploys) |
+
+Because the two share one database:
+- anything entered on stage is real data; try new screens on stage under **Demo time** (the practice copy);
+- a stage deploy runs its new migrations on the live database straight away, before live has the code. So every migration must keep the live code working: add tables and columns, never rename or drop something live still uses in the same step.
+
+From stage to live:
+1. Commit on `stage`, push it; Netlify builds the stage site (tests, then migrations).
+2. Check the change on the stage site at desktop and phone width (Demo time for anything that saves).
+3. Merge `stage` into `main` on GitHub (a pull request, or a fast-forward merge) and push `main`.
+4. Netlify builds live; the tests run again and the migrations find nothing new to apply. A failing test stops the deploy and live stays as it was.
+5. To undo, Netlify → Deploys → publish the previous live deploy (code only: migrations stay; restore data from a backup if one went wrong).
+
+
 ```
 server.js               local entry point (loads .env, opens DB, applies migrations, creates first Admin)
 netlify/functions/api.js  the same Express app as a Netlify Function
