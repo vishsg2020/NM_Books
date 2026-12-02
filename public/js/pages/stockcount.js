@@ -83,12 +83,15 @@ async function renderCount(page, id) {
     if (good === '' && damaged !== '') return; // wait for the good copies
     try {
       await api('PUT', `/api/stock-counts/${c.id}/lines/${row.dataset.book}`, { good: good === '' ? null : Number(good), damaged: damaged === '' ? 0 : Number(damaged) });
+      window.dispatchEvent(new CustomEvent('nm:form-saved', { detail: { id: 'sc-line' } }));
       row.classList.toggle('done', good !== ''); row.classList.remove('again');
       row.querySelector('.nm span').textContent = good !== '' ? '✓ counted' : '';
       progress();
     } catch (e) { toast(e.message, 'error'); }
   };
   const later = new Map();
+  // Feature use: each book's entry is timed from the first tap in its row to the save.
+  page.querySelector('#sc-rows').addEventListener('focusin', e => { const row = e.target.closest('[data-book]'); if (row && e.target.matches('input')) window.dispatchEvent(new CustomEvent('nm:form-open', { detail: { id: 'sc-line', el: row } })); });
   page.querySelector('#sc-rows').addEventListener('input', e => {
     const row = e.target.closest('.cnt-row'); if (!row) return;
     clearTimeout(later.get(row)); later.set(row, setTimeout(() => save(row), 700));

@@ -23,7 +23,7 @@ export async function api(method, url, body) {
   const demoNow = res.headers.get('X-Demo-Time');
   if (demoNow && state.me && (demoNow === 'on') !== !!state.demo) window.dispatchEvent(new Event('nm:demo'));
   if (res.status === 401 && url !== '/api/login') { window.dispatchEvent(new Event('nm:signed-out')); }
-  if (!res.ok) throw new ApiError(res.status, data);
+  if (!res.ok) { window.dispatchEvent(new CustomEvent('nm:api-error', { detail: { status: res.status, code: data && data.code } })); throw new ApiError(res.status, data); }
   return data;
 }
 export const get = url => api('GET', url);
@@ -114,7 +114,7 @@ export function drawer({ title, body, foot = '', onMount, onClose, wide = false 
   d.innerHTML = `<div class="drawer-head"><h2 id="drawer-title">${esc(title)}</h2><button class="close-x" type="button" aria-label="Close">×</button></div>
     <div class="drawer-body">${body}</div>${foot ? `<div class="drawer-foot">${foot}</div>` : ''}`;
   const prevFocus = document.activeElement;
-  const close = () => { back.remove(); d.remove(); document.removeEventListener('keydown', onKey); openDrawer = null; drawerGen++; prevFocus && prevFocus.focus && prevFocus.focus(); onClose && onClose(); };
+  const close = () => { back.remove(); d.remove(); document.removeEventListener('keydown', onKey); openDrawer = null; drawerGen++; prevFocus && prevFocus.focus && prevFocus.focus(); onClose && onClose(); window.dispatchEvent(new Event('nm:drawer-close')); };
   const onKey = e => {
     if (e.key === 'Escape') close();
     if (e.key === 'Tab') { // keep focus inside
@@ -131,6 +131,7 @@ export function drawer({ title, body, foot = '', onMount, onClose, wide = false 
   document.body.append(back, d);
   openDrawer = close;
   onMount && onMount(d, close);
+  window.dispatchEvent(new CustomEvent('nm:drawer-open', { detail: { el: d } })); // Feature use times the form inside
   const first = d.querySelector('input:not([type=hidden]), select, textarea');
   (first || d.querySelector('.close-x')).focus();
   return close;
@@ -188,8 +189,9 @@ export function onSubmit(form, handler) {
     busy = true;
     const btns = [...document.querySelectorAll(`button[form="${form.id}"], #${form.id} button[type=submit]`)];
     btns.forEach(b => { b.disabled = true; b.dataset.label = b.textContent; b.textContent = 'Saving…'; });
-    try { clearFormError(form); await handler(formData(form), e); }
-    catch (err) { if (form.isConnected) showFormError(form, err); else toast(err.message || String(err), 'error'); }
+    const ev = (name, more) => window.dispatchEvent(new CustomEvent(name, { detail: { id: form.id, ...more } }));
+    try { clearFormError(form); ev('nm:form-submit'); await handler(formData(form), e); ev('nm:form-saved'); }
+    catch (err) { ev('nm:form-error', { field: err && err.data && err.data.field }); if (form.isConnected) showFormError(form, err); else toast(err.message || String(err), 'error'); }
     finally { busy = false; btns.forEach(b => { if (b.isConnected) { b.disabled = false; b.textContent = b.dataset.label; } }); }
   });
 }

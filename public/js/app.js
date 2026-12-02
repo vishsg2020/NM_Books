@@ -16,6 +16,11 @@ import * as insights from './pages/insights.js';
 import * as pricelist from './pages/pricelist.js';
 import * as delivery from './pages/delivery.js';
 import * as targets from './pages/targets.js';
+import * as usagePage from './pages/usage.js';
+import { createTracker } from './usage.js';
+
+// Feature use: counts per role and phone/computer, never per person (see public/js/usage.js).
+const tracker = createTracker({ url: '/api/usage', tasks: ['s-form', 'pay-form', 'r-form', 'rf-form', 'call-form', 'dc-form', 'sc-line', 'rv-form', 'wi-form', 'c-form', 'fl-form', 'aw-form'] });
 
 const app = document.getElementById('app');
 // Each menu item shows when the role can view one of its areas (Settings → Roles & access). Settings is Admin only.
@@ -46,6 +51,7 @@ const NAV = [
     // Costs & profit is hidden for now; the page still works at #/profit.
   ] },
   { group: 'Manage', items: [
+    { path: 'usage', label: 'Feature use', area: 'usage' },
     { path: 'settings', label: 'Settings', admin: true },
   ] },
 ];
@@ -55,7 +61,7 @@ const showItem = i => (i.admin ? isAdmin() : canView(i.area)) && (!i.only || sta
 const PAGE_AREA = {
   dashboard: { area: 'dashboard' }, sales: { area: 'sales', edits: true }, customers: { area: 'customers', edits: true }, customer: { area: 'customers', edits: true }, followups: { area: 'customers', edits: true }, insights: { area: 'insights' }, prices: { area: 'prices' }, delivery: { area: 'delivery', edits: true },
   dispatch: { area: ['dispatch', 'reports'], edits: 'dispatch' }, webimport: { area: 'webimport', edits: true }, calls: { area: 'calls', edits: true },
-  callreport: { area: ['calls', 'reports'] }, targets: { area: 'targets' }, books: { area: 'books', edits: true },
+  callreport: { area: ['calls', 'reports'] }, targets: { area: 'targets' }, usage: { area: 'usage' }, books: { area: 'books', edits: true },
   inventory: { area: 'stock', edits: true }, stockcount: { area: 'stockcount', edits: true }, profit: { area: 'profit', edits: true }, settings: { admin: true }, users: { admin: true },
 };
 
@@ -69,6 +75,7 @@ const ROUTES = {
   prices: pricelist.render,
   delivery: delivery.render,
   targets: targets.render,
+  usage: usagePage.render,
   calls: calls.renderList,
   profit: profit.render,
   settings: settings.render,
@@ -221,6 +228,8 @@ async function route() {
   document.querySelector(`[data-nav="${navName}"]`)?.setAttribute('aria-current', 'page');
   const fn = ROUTES[name];
   const seq = ++renderSeq;
+  const started = performance.now();
+  if (fn) tracker.page(name);
   updateCounts();
   if (!fn) { page.innerHTML = stateBox('error', 'Page not found', 'Use the menu to find what you need.'); return; }
   const pa = PAGE_AREA[name];
@@ -237,6 +246,7 @@ async function route() {
     if (viewOnly) view.querySelector('.page-head')?.insertAdjacentHTML('afterend', '<div class="notice info view-only">You have view-only access to this page.</div>');
     page.replaceChildren(view);
     page.focus({ preventScroll: true });
+    tracker.load(name, performance.now() - started); tracker.seen(view);
   } catch (err) {
     if (seq !== renderSeq) return;
     if (err.status === 403) page.innerHTML = stateBox('error', 'You do not have access', 'Ask the Admin if you need this page.');

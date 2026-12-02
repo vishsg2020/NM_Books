@@ -59,6 +59,8 @@ export async function render(page) {
   // View only: the history and reminder stay, the upload goes.
   if (!canEdit('webimport')) { page.querySelector('#wi-form')?.closest('.panel')?.remove(); return; }
   const form = page.querySelector('#wi-form'); const out = page.querySelector('#wi-out'); let body = null;
+  const ev = (name, more) => window.dispatchEvent(new CustomEvent(name, { detail: { id: 'wi-form', el: form, ...more } }));
+  ev('nm:form-open'); // Feature use: the upload is timed from opening the page to adding the orders
   const fail = err => { out.innerHTML = `<div class="notice error">${esc(err.message || 'Something went wrong')}</div>`; };
   form.addEventListener('submit', async e => {
     e.preventDefault(); const file = form.elements.file.files[0]; body = null;
@@ -76,9 +78,10 @@ export async function render(page) {
     b.disabled = true;
     try {
       const s = await api('POST', '/api/imports/website', body);
+      ev('nm:form-saved');
       toast(s.imported ? `${n(s.imported)} website order${s.imported === 1 ? '' : 's'} added` : 'No new orders; this month is marked as done');
       await render(page, { query: parseHash().query });
       page.querySelector('#wi-out').innerHTML = `<div class="notice info">Saved.</div>${summary(s)}${s.imported ? `<p><a href="#/sales?channel=Online">See the Online sales</a></p>` : ''}`;
-    } catch (err) { b.disabled = false; fail(err); }
+    } catch (err) { b.disabled = false; ev('nm:form-error', { field: 'file' }); fail(err); }
   });
 }

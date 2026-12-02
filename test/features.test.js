@@ -46,7 +46,7 @@ test('roles & access: the Manager cannot reach users, roles or settings', async 
   // and keeps everything else it had
   for (const url of ['/api/sales', '/api/customers', '/api/calls', '/api/inventory/movements', '/api/profit', '/api/dashboard/trends', '/api/users/salespeople']) assert.equal((await M.get(url)).status, 200, url);
   const me = (await M.get('/api/me')).data.user.perms;
-  assert.deepEqual(me, { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', books: 'view', stock: 'view', stockcount: 'edit', profit: 'view', reports: 'view', insights: 'view', prices: 'view', targets: 'edit' });
+  assert.deepEqual(me, { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', books: 'view', stock: 'view', stockcount: 'edit', profit: 'view', reports: 'view', insights: 'view', prices: 'view', targets: 'edit', usage: 'view' });
 });
 
 test('roles & access: the Admin changes the grid, it applies at once, View and Edit are kept apart; Reset to defaults', async () => {
@@ -1166,4 +1166,42 @@ test('3 Dec 2026: targets and bonus — paid orders, steps, big-order extras, th
   // in the audit trail
   assert.ok(await db.get(`SELECT 1 FROM audit_events WHERE entity = 'target' AND action = 'target_set' AND entity_id = ?`, [pid]));
   assert.ok(await db.get(`SELECT 1 FROM audit_events WHERE entity = 'award' AND action = 'award_given'`));
+});
+
+test('3 Dec 2026: Feature use — counts by role (never by person), the report, suggestions and Mark as handled', async () => {
+  const FU = require('../src/feature-use');
+  await db.run('DELETE FROM feature_use');
+  // the app sends counts; bad events are dropped and counts are capped
+  ok(await T.post('/api/usage', { device: 'phone', events: [{ k: 'page', name: 'calls', n: 1, secs: 30 }, { k: 'page', name: 'calls', n: 0, secs: 15 },
+    { k: 'click', name: 'calls', detail: 'Log a call', n: 1 }, { k: 'nope', name: 'calls', n: 1 }, { k: 'page', name: 'Calls; DROP', n: 1 }, { k: 'page', name: 'dashboard', n: 99999, secs: 1e9 }] }), 200);
+  const rows = await db.all('SELECT * FROM feature_use ORDER BY kind, name');
+  const calls = rows.find(x => x.kind === 'page' && x.name === 'calls');
+  assert.equal(calls.role, 'telesales'); assert.equal(calls.device, 'phone'); assert.equal(calls.day, '2026-11-16'); assert.equal(Number(calls.secs), 45);
+  assert.equal(Number(rows.find(x => x.name === 'dashboard').n), 1000);
+  assert.ok(!rows.some(x => x.kind === 'nope' || /DROP/.test(x.name)));
+  const cols = (await db.all(`SELECT column_name FROM information_schema.columns WHERE table_name = 'feature_use' AND table_schema = 'public'`)).map(c => c.column_name);
+  assert.ok(!cols.some(c => /user|email|person|ip/.test(c)), 'no per-person column: ' + cols);
+  assert.equal((await anon.post('/api/usage', { events: [{ k: 'page', name: 'calls', n: 1 }] })).status, 401);
+  // the report: Admin, Manager and Report Viewer; not Tele-sales
+  assert.equal((await T.get('/api/feature-use')).status, 403);
+  const V = client(); await V.login('dv@x.in');
+  assert.equal((await V.get('/api/feature-use?days=7')).status, 200);
+  await FU.ingest(db, 'telesales', { device: 'desktop', events: [{ k: 'page', name: 'calls', n: 40, secs: 6000 }, { k: 'page', name: 'customers', n: 30, secs: 600 },
+    { k: 'task_done', name: 's-form', n: 6, secs: 6 * 180 }, { k: 'task_left', name: 's-form', detail: 'Contact number', n: 5 },
+    { k: 'field_error', name: 's-form', detail: 'PIN code', n: 12 }, { k: 'search', name: 'customers', n: 20, extra: 8 }, { k: 'bounce', name: 'calls', detail: 'customers', n: 25 }] });
+  await FU.ingest(db, 'telesales', { device: 'phone', events: [{ k: 'task_done', name: 's-form', n: 5, secs: 5 * 400 }] });
+  const r = ok(await M.get('/api/feature-use?days=7'), 200);
+  assert.equal(r.features.find(f => f.key === 'calls').by_role.telesales.n, 41);
+  assert.equal(r.features.find(f => f.key === 'calls').by_role.dispatch, null); // Dispatch cannot open Calls
+  const sale = r.tasks.find(t => t.key === 's-form'); assert.equal(sale.label, 'Record a sale'); assert.equal(sale.done, 11); assert.equal(sale.left, 5);
+  const keys = Object.values(r.suggestions).flat().map(x => x.key);
+  for (const k of ['share:telesales:dashboard', 'left:s-form', 'stop:s-form:Contact number', 'ferr:s-form:PIN code', 'search:customers', 'bounce:calls:customers', 'phone:s-form']) assert.ok(keys.includes(k), `missing ${k} in ${keys.join(', ')}`);
+  // Mark as handled: View is enough; hidden while the number stays within 25%
+  const ferr = r.suggestions.forms.find(x => x.key === 'ferr:s-form:PIN code');
+  assert.equal((await T.post('/api/feature-use/handled', { key: ferr.key, value: ferr.value })).status, 403);
+  ok(await V.post('/api/feature-use/handled', { key: ferr.key, value: ferr.value }), 200);
+  const again = async () => (await M.get('/api/feature-use?days=7')).data.suggestions.forms.find(x => x.key === ferr.key).handled;
+  assert.equal(await again(), true);
+  await FU.ingest(db, 'telesales', { device: 'desktop', events: [{ k: 'field_error', name: 's-form', detail: 'PIN code', n: 10 }] });
+  assert.equal(await again(), false); // 22 vs 12: shown again
 });

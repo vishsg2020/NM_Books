@@ -31,17 +31,18 @@ const AREAS = [
   { key: 'reports', name: 'Reports', note: 'dashboard trends, tele-sales report, dispatch report — to read' },
   { key: 'insights', name: 'Insights', note: 'where, when and how customers buy; best time to call' },
   { key: 'prices', name: 'Prices & links', note: 'prices on every platform, offers and coupons, links to share' },
+  { key: 'usage', name: 'Feature use', note: 'which parts of the app each role uses, how long tasks take, where screens confuse people; never per person' },
   { key: 'targets', name: 'Targets & bonus', note: "everyone's race, awards, month results; only the Admin sets targets; each person sees their own race on the Dashboard" },
 ];
 // Today's access (before roles could be changed), plus the Report Viewer; Insights (27 Nov 2026) for Manager, Tele-sales
 // and Report Viewer; Delivery check (27 Nov 2026) for Manager and Dispatch, Report Viewer to read. Admin always has everything.
 const DEFAULTS = {
-  manager: { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', books: 'view', stock: 'view', stockcount: 'edit', profit: 'view', reports: 'view', insights: 'view', prices: 'view', targets: 'edit' },
+  manager: { dashboard: 'view', sales: 'edit', dispatch: 'edit', delivery: 'edit', customers: 'edit', webimport: 'edit', calls: 'edit', books: 'view', stock: 'view', stockcount: 'edit', profit: 'view', reports: 'view', insights: 'view', prices: 'view', targets: 'edit', usage: 'view' },
   telesales: { dashboard: 'view', sales: 'edit', customers: 'edit', calls: 'edit', books: 'view', insights: 'view', prices: 'view' },
   online: { dashboard: 'view', sales: 'edit', customers: 'edit', webimport: 'edit', books: 'view', prices: 'view' },
   onsite: { dashboard: 'view', sales: 'edit', customers: 'edit', books: 'view', prices: 'view' },
   dispatch: { dashboard: 'view', sales: 'view', dispatch: 'edit', delivery: 'edit', books: 'view', stockcount: 'edit' },
-  viewer: { dashboard: 'view', reports: 'view', insights: 'view', prices: 'view', delivery: 'view', targets: 'view' },
+  viewer: { dashboard: 'view', reports: 'view', insights: 'view', prices: 'view', delivery: 'view', targets: 'view', usage: 'view' },
 };
 const EDITABLE = ['manager', 'telesales', 'online', 'onsite', 'dispatch', 'viewer'];
 

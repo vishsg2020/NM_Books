@@ -216,6 +216,7 @@ function paymentForm(slot, s, done) {
     <div class="btn-row"><button class="btn primary" type="submit">Save payment</button><button class="btn" type="button" id="p-x">Close</button></div>
   </form>`;
   slot.querySelector('#p-x').addEventListener('click', () => { slot.innerHTML = ''; });
+  window.dispatchEvent(new CustomEvent('nm:form-open', { detail: { id: 'pay-form', el: slot.querySelector('#pay-form') } }));
   onSubmit(slot.querySelector('#pay-form'), async v => { await api('POST', `/api/sales/${s.id}/payments`, v); toast('Payment recorded'); done(); });
   slot.querySelector('#p-amt').focus();
 }
@@ -295,14 +296,14 @@ function refundForm(s, r, done, back) {
 function cancelForm(s, after, back) {
   drawer({
     title: `Cancel ${s.sale_no}?`,
-    body: html`<form id="c-form" novalidate>
+    body: html`<form id="cancel-form" novalidate>
       <p>The books reserved for this order go back to available stock. This cannot be undone.</p>
       ${raw(s.amount_received > 0 ? `<div class="notice warn">${esc(inr(s.amount_received))} has been received on this order. Refund it to the customer outside the app; the payment stays on record.</div>` : '')}
       <div class="field"><label for="c-r">Reason *</label><textarea id="c-r" name="reason" maxlength="300" required></textarea></div></form>`,
-    foot: `<button class="btn" type="button" id="c-back">Keep order</button><button class="btn danger" type="submit" form="c-form">Cancel order</button>`,
+    foot: `<button class="btn" type="button" id="c-back">Keep order</button><button class="btn danger" type="submit" form="cancel-form">Cancel order</button>`,
     onMount: d => {
       d.querySelector('#c-back').addEventListener('click', back);
-      onSubmit(d.querySelector('#c-form'), async v => { await api('POST', `/api/sales/${s.id}/cancel`, v); toast(`${s.sale_no} cancelled`); after(); back(); });
+      onSubmit(d.querySelector('#cancel-form'), async v => { await api('POST', `/api/sales/${s.id}/cancel`, v); toast(`${s.sale_no} cancelled`); after(); back(); });
     },
   });
 }
