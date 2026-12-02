@@ -11,7 +11,7 @@ const { read, write } = require('./settings');
 const { today, weekdayOf, bad } = require('./util');
 
 const DEFAULT_PLAN = {
-  start_month: '2027-01',
+  start_month: '2026-12',
   default_target: 350,
   steps: [[150, 750], [250, 2000], [350, 4000], [420, 6000], [500, 9000]],
   extras: { two_series: 20, kvs_all: 40, nm_kvs: 50, library: 75 },
