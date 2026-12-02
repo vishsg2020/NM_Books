@@ -361,6 +361,8 @@ test('delivery check: our own parcels a few days after dispatch; results, retrie
   ok(await D.post(`/api/delivery-checks/${torn.id}/sorted`, { note: 'Sent a new copy' }), 200);
   r = (await D.get('/api/delivery-checks')).data;
   assert.equal(r.action.filter(k => k.sale_id === c.id).length, 0);
+  await db.run(`UPDATE delivery_checks SET checked_at = '2026-11-16T06:00:00.000Z' WHERE checked_at > '2026-11-17'`); // the tests pin today to 16 Nov; the clock does not
+  r = (await D.get('/api/delivery-checks')).data;
   assert.ok(r.checked.length >= 6); assert.ok(r.counts.checked >= 2 && r.counts.happy >= 1);
   // the customer page shows the calls
   const cust = (await A.get(`/api/customers/${(await A.get(`/api/sales/${c.id}`)).data.customer_id}`)).data;
@@ -770,6 +772,7 @@ test('30 Nov 2026: monthly stock count — a blind count by Dispatch, checked an
   ok(await M.post(`/api/stock-counts/${c.id}/confirm`, { note: 'Two copies may be in a parcel' }), 200);
   assert.equal(await onHand(kozh.id), 47); // 50 − 2 missing − 1 damaged
   assert.equal(await onHand(maam.id), maamBefore + 10);
+  await db.run('UPDATE stock_counts SET started_at = ? WHERE id = ?', ['2026-11-16T06:00:00.000Z', c.id]); // the tests pin today to 16 Nov; the clock does not
   page = (await D.get('/api/stock-counts')).data;
   assert.equal(page.due, false); assert.equal(page.open, null);
   assert.equal(page.past[0].missing, -2); assert.equal(page.past[0].damaged, 1); assert.equal(page.past[0].note, 'Two copies may be in a parcel');
@@ -942,4 +945,43 @@ test('30 Nov 2026: single sign-in through NM Office — pass, following the sess
     delete process.env.NM_OFFICE_URL; delete process.env.NM_OFFICE_SSO_KEY; srv.close();
   }
   assert.equal((await anon.get('/api/sso')).data.enabled, false); // off without the settings
+});
+
+test('2 Dec 2026: backup and restore — every table out, and back into an empty database', async () => {
+  const pg = require('pg');
+  const { exportAll, restoreAll } = require('../src/backup');
+  const { applyMigrations } = require('../src/migrate');
+  const src = await db.pool.connect();
+  let data;
+  try { data = await exportAll(src); } finally { src.release(); }
+  assert.ok(!('sessions' in data.tables) && !('schema_migrations' in data.tables)); // no sign-in tokens
+  for (const t of ['users', 'books', 'customers', 'sales', 'sale_items', 'payments', 'calls', 'feedback', 'refunds']) assert.ok(Array.isArray(data.tables[t]), t);
+  assert.ok(data.tables.sales.length > 0 && data.migrations.includes('0001_init.sql'));
+  const json = JSON.parse(JSON.stringify(data)); // as read back from the file
+
+  const { NetlifyDB } = await import('@netlify/database-dev');
+  const other = new NetlifyDB({ logger: () => {} });
+  const pool = new pg.Pool({ connectionString: await other.start(), max: 1 });
+  try {
+    await applyMigrations(pool);
+    const c = await pool.connect();
+    try {
+      const wrong = { ...json, migrations: [...json.migrations, '9999_future.sql'] };
+      await assert.rejects(restoreAll(c, wrong), /migrations differ/);
+      const counts = await restoreAll(c, json);
+      for (const [t, rows] of Object.entries(data.tables)) {
+        assert.equal(counts[t], rows.length, t);
+        assert.equal(Number((await c.query(`SELECT COUNT(*) AS n FROM "${t}"`)).rows[0].n), rows.length, t);
+      }
+      const s1 = data.tables.sales[0], s2 = (await c.query('SELECT * FROM sales WHERE id = $1', [s1.id])).rows[0];
+      assert.equal(s2.sale_no, s1.sale_no); assert.equal(String(s2.total_amount), String(s1.total_amount));
+      // ids carry on after the restored ones
+      const nextId = (await c.query(`INSERT INTO customers (code, name, phone) VALUES ('CX-RESTORE', 'After Restore', '9811122233') RETURNING id`)).rows[0].id;
+      assert.ok(nextId > Math.max(...data.tables.customers.map(r => r.id)));
+      // a database that holds data is refused unless --wipe
+      await assert.rejects(restoreAll(c, json), /already holds data/);
+      await restoreAll(c, json, { wipe: true });
+      assert.equal((await c.query(`SELECT COUNT(*) AS n FROM customers WHERE phone = '9811122233'`)).rows[0].n, '0');
+    } finally { c.release(); }
+  } finally { await pool.end(); await other.stop(); }
 });

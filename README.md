@@ -54,7 +54,7 @@ src/audit.js            audit trail helper (old/new values, user, time, reason)
 src/demo.js             Demo time: the practice copy (schema "demo"), the per-request switch, start/stop/reset, sample data
 src/routes/*.js         users, books, inventory, customers, sales (+ sales-create), dashboard
 public/                 the web app (index.html, styles.css, js/core.js, js/app.js, js/pages/*)
-scripts/                seed-demo.js, migrate.js, backup.js, bootstrap.js, load-env.js
+scripts/                seed-demo.js, migrate.js, backup.js, restore.js, bootstrap.js, load-env.js
 test/acceptance.test.js API acceptance tests
 ```
 
@@ -187,7 +187,7 @@ Each order becomes a Tele-sales sale, Delivered and fully paid, with "Verified B
 
 **Returns with refunds (30 Nov 2026).** On a dispatched, delivered or completed order, **Record a return** (area Dispatch): copies that came back per line and how many of those are damaged, the date and the reason (Customer returned; Not delivered — came back from the courier; Wrong book sent; Damaged in transit; Other, with a note). A set comes back as the books inside it: good copies *Stock returned*, damaged ones *Stock returned* then *Damaged stock*. The order keeps its total; `sales.returned_amount` is the price paid for the returned books, plus the delivery and COD charges when ticked (once per order; ticked by itself for "Not delivered"). What the customer owes is what they kept: kept = total − returned, held = received − refunded, balance = kept − held, refund due = held − kept. A return with money to give back waits for the **Admin or a Manager** (Dashboard and Sales → Payment → *Refund to confirm*): **Refund** (amount, UPI / Bank Transfer / Cash / Other, date, reference; at most the money held) or **No refund** with a note. The Admin can remove a refund with a reason; its return waits again. Collections (Dashboard, Tele-sales report, Sales totals) count a refund as money going out on its date. Books on an order with returns can no longer be changed. Tables `sale_returns`, `sale_return_items`, `refunds`, columns `sales.returned_amount`, `sales.refunded_amount` (migration 0024). `src/routes/returns.js`.
 
-**Backups.** `npm run backup` now exports every table (follow-up lists, feedback, coupons, delivery checks, website reviews, dispatch history, stock counts, returns and refunds were missing before 30 Nov 2026).
+**Backups and restore (2 Dec 2026).** `npm run backup` exports every table in `public` (found automatically, parents first; sign-in sessions and the Demo time copy left out) with the list of applied migrations, to one JSON file (`src/backup.js`). The GitHub workflow `.github/workflows/backup.yml` runs it every night at 20:17 UTC (1:47 AM IST) and keeps each file 90 days as a private artifact. `node scripts/restore.js <file> [--wipe]` puts a backup back in one transaction: the target must have the same migrations, it refuses a database with data unless `--wipe`, ids carry on after the restored ones, and sessions are cleared. A test restores a backup into a fresh database.
 
 **Onsite visits: removed (30 Nov 2026).** The Visits page, Visits to make, Record a visit, the Visits area in Roles & access, the `/api/visits` and `/api/locations` endpoints and the visits on a customer's page are gone. The old visit rows stay in the `visits` table (kept in backups) and are not shown anywhere. Onsite sales are Exhibition sales only; older school and bookstore sales stay on their records. The location-type list left Settings with them.
 

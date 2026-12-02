@@ -1,14 +1,15 @@
-# Weekly database backup (Supabase's Free plan has no automatic backups).
-# Exports every table to JSON and stores it as a private workflow artifact for 90 days.
+# Nightly database backup (Supabase's Free plan has no automatic backups).
+# Exports every table to JSON (scripts/backup.js) and stores it as a private workflow artifact for 90 days.
+# Only people with access to this repository can download it. Backups hold customers' names and phone numbers.
 # Setup: repository Settings → Secrets and variables → Actions → New secret
 #   DATABASE_URL = the same Supabase connection string Netlify uses
 # Optional secret DATABASE_CA_CERT = Supabase root certificate (PEM) for verified TLS.
-# Run it any time from the Actions tab ("Run workflow").
-name: Weekly database backup
+# Run it any time from the Actions tab ("Run workflow"). Put a backup back with scripts/restore.js.
+name: Nightly database backup
 
 on:
   schedule:
-    - cron: '30 20 * * 6'   # Saturdays 20:30 UTC = Sunday 02:00 IST
+    - cron: '17 20 * * *'   # every day 20:17 UTC = 1:47 AM IST
   workflow_dispatch:
 
 permissions:
