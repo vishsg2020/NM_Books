@@ -985,3 +985,31 @@ test('2 Dec 2026: backup and restore — every table out, and back into an empty
     } finally { c.release(); }
   } finally { await pool.end(); await other.stop(); }
 });
+
+test('2 Dec 2026: migrations run on a database that already holds data (from 0010 and from 0020)', async () => {
+  const pg = require('pg'), fs = require('fs'), os = require('os'), path = require('path');
+  const { applyMigrations, DEFAULT_DIR } = require('../src/migrate');
+  const { fillEveryTable } = require('./support/fill');
+  const { NetlifyDB } = await import('@netlify/database-dev');
+  const files = fs.readdirSync(DEFAULT_DIR).filter(f => /^\d+_.*\.sql$/.test(f)).sort();
+  for (const upTo of ['0010', '0020']) {
+    const old = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-mig-'));
+    for (const f of files.filter(f => f.slice(0, 4) <= upTo)) fs.copyFileSync(path.join(DEFAULT_DIR, f), path.join(old, f));
+    const local = new NetlifyDB({ logger: () => {} });
+    const pool = new pg.Pool({ connectionString: await local.start(), max: 1 });
+    try {
+      await applyMigrations(pool, old);
+      const before = await fillEveryTable(pool); // rows in every table that exists at that point
+      const sales = (await pool.query('SELECT id, total_amount FROM sales ORDER BY id')).rows;
+      const applied = await applyMigrations(pool); // the rest, over the data
+      assert.equal(applied.length, files.filter(f => f.slice(0, 4) > upTo).length, upTo);
+      await applyMigrations(pool, undefined, () => {}, { schema: 'demo' }); // the practice copy too
+      const emptied = { book_prices: '0014' }; // on purpose: fixed channel prices were replaced by discounts
+      for (const [t, n] of Object.entries(before)) {
+        if (emptied[t] && emptied[t] > upTo) continue;
+        assert.ok(Number((await pool.query(`SELECT COUNT(*) AS n FROM "${t}"`)).rows[0].n) >= n, `${upTo}: rows lost in ${t}`);
+      }
+      assert.deepEqual((await pool.query('SELECT id, total_amount FROM sales ORDER BY id')).rows, sales, upTo);
+    } finally { await pool.end(); await local.stop(); fs.rmSync(old, { recursive: true, force: true }); }
+  }
+});
