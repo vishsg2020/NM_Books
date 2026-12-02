@@ -1077,3 +1077,15 @@ test('2 Dec 2026: View only — the person reads the new access on the next requ
     ok(await A.send('PUT', '/api/access', { grid: d.grid, reason: 'back' }), 200);
   }
 });
+
+test('3 Dec 2026: Hot leads only — on the calls list and on Follow-ups to make', async () => {
+  ok(await T.post('/api/calls', { phone: '9811100011', customer_name: 'Hot One', status: 'Answered', outcome: 'Interested', hot_lead: true, followup_date: '2026-11-17' }));
+  ok(await T.post('/api/calls', { phone: '9811100012', customer_name: 'Warm One', status: 'Answered', outcome: 'Interested', followup_date: '2026-11-17' }));
+  const all = ok(await T.get('/api/calls'), 200).rows, hot = ok(await T.get('/api/calls?hot=1'), 200).rows;
+  assert.ok(hot.length >= 1 && hot.length < all.length && hot.every(c => c.hot_lead));
+  const fu = ok(await T.get('/api/calls/followups?hot=1'), 200).rows;
+  assert.ok(fu.some(c => c.customer_name === 'Hot One') && fu.every(c => c.hot_lead));
+  assert.ok(ok(await T.get('/api/calls/followups'), 200).rows.some(c => c.customer_name === 'Warm One'));
+  const mfu = ok(await M.get('/api/calls/followups?hot=1'), 200).rows; // the Manager too, with or without a sales person
+  assert.ok(mfu.every(c => c.hot_lead) && mfu.some(c => c.customer_name === 'Hot One'));
+});

@@ -53,6 +53,7 @@ module.exports = (app, { db, perm }) => {
     else if (q.status) { where.push('c.status = @status'); p.status = String(q.status); }
     if (q.outcome) { where.push('c.outcome = @outcome'); p.outcome = String(q.outcome); }
     if (q.followup === 'pending') where.push('c.followup_date IS NOT NULL AND c.followup_done_by IS NULL');
+    if (q.hot === '1') where.push('c.hot_lead = 1');
     if (q.date_from) { if (!isValidDate(q.date_from)) throw bad('From date is not valid'); where.push('c.call_date >= @from'); p.from = q.date_from; }
     if (q.date_to) { if (!isValidDate(q.date_to)) throw bad('To date is not valid'); where.push('c.call_date <= @to'); p.to = q.date_to; }
     if (q.q) {
@@ -69,6 +70,7 @@ module.exports = (app, { db, perm }) => {
     const p = { today: today() }; let who = '';
     if (!isManager(req.user)) { who = 'AND c.salesperson_id = @sp'; p.sp = req.user.id; }
     else if (req.query.salesperson) { who = 'AND c.salesperson_id = @sp'; p.sp = idParam(req.query.salesperson); }
+    if (req.query.hot === '1') who += ' AND c.hot_lead = 1';
     const rows = await db.all(`SELECT ${LIST}, CASE WHEN c.followup_date < @today THEN 'Overdue' WHEN c.followup_date = @today THEN 'Today' ELSE 'Upcoming' END AS due
       ${FROM} WHERE c.followup_date IS NOT NULL AND c.followup_done_by IS NULL ${who} ORDER BY c.hot_lead DESC, c.followup_at, c.id LIMIT 300`, p);
     res.json({ today: p.today, rows });

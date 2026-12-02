@@ -110,20 +110,21 @@ export async function renderList(page, { query }) {
       ${raw(manager() ? `<div class="field"><label for="cf-sp">Sales person</label><select id="cf-sp" name="salesperson">${options(state.people.map(p => [p.id, p.name]), query.salesperson, 'Everyone')}</select></div>` : '')}
       <div class="field"><label for="cf-st">Call status</label><select id="cf-st" name="status">${raw(options([...statuses(), ['unanswered', 'All not answered']], query.status, 'All'))}</select></div>
       <div class="field"><label for="cf-o">Outcome</label><select id="cf-o" name="outcome">${raw(options(outcomes(), query.outcome, 'All'))}</select></div>
+      <div class="field"><label for="cf-hot">Hot leads</label><select id="cf-hot" name="hot">${raw(options([['1', '🔥 Hot leads only']], query.hot, 'All calls'))}</select></div>
       <div class="field"><label for="cf-f">From</label><input id="cf-f" name="date_from" type="date" value="${query.date_from}"></div>
       <div class="field"><label for="cf-t">To</label><input id="cf-t" name="date_to" type="date" value="${query.date_to}"></div>
       <button class="btn" type="button" data-clear>Clear filters</button>
     </form><p class="result-count" id="cl-count"></p><div id="cl-list"></div>`;
   let shownCalls = [];
   const loadFu = async () => {
-    const f = await get('/api/calls/followups' + qs({ salesperson: parseHash().query.salesperson }));
+    const f = await get('/api/calls/followups' + qs({ salesperson: parseHash().query.salesperson, hot: parseHash().query.hot }));
     page.querySelector('#fu').innerHTML = table([
       { label: 'Due', cell: c => `${cpill(c.due)}<span class="sub">${esc(fuText(c))}</span>` },
       { label: 'Customer', cell: c => `<a href="#/customer/${c.customer_id}">${esc(c.customer_name)}</a>${c.customer_kind === 'Lead' ? ' ' + pill('Lead', 'blue').__raw : ''}${hotBadge(c)}<span class="sub">${esc(c.phone)}</span>` },
       { label: 'Last call', cell: c => `${cpill(c.outcome || c.status)}<span class="sub">${esc(c.remarks || '')}</span>` },
       ...(manager() ? [{ label: 'By', cell: c => esc(c.salesperson_name) }] : []),
       { label: 'Action', cls: 'cell-actions', cell: c => `<button class="btn small primary" type="button" data-call="${esc(c.phone)}" data-name="${esc(c.customer_name)}">Call now</button>` },
-    ], f.rows, { empty: 'No follow-ups waiting', emptyHint: 'A follow-up appears here when a call is saved with a next follow-up date.' });
+    ], f.rows, parseHash().query.hot === '1' ? { empty: 'No hot leads waiting', emptyHint: 'Shown with the Hot leads filter. Choose All calls to see every follow-up.' } : { empty: 'No follow-ups waiting', emptyHint: 'A follow-up appears here when a call is saved with a next follow-up date.' });
   };
   const load = async () => {
     const q = { ...parseHash().query }; delete q.new; delete q.phone;

@@ -115,7 +115,8 @@ async function renderTrends(box, today) {
     const f = formData(form); const mine = ++seq;
     box.querySelectorAll('[data-custom]').forEach(el => el.classList.toggle('hidden', f.range !== 'custom'));
     const [from, to] = rangeDates(f.range, today, f);
-    setQuery({ ...f, range: f.range === '12m' ? '' : f.range, date_from: f.range === 'custom' ? f.date_from : '', date_to: f.range === 'custom' ? f.date_to : '' });
+    // Only while the Dashboard is still the page shown: a slow first load must not wipe the filters of the page opened since.
+    if ((parseHash().parts[0] || 'dashboard') === 'dashboard') setQuery({ ...f, range: f.range === '12m' ? '' : f.range, date_from: f.range === 'custom' ? f.date_from : '', date_to: f.range === 'custom' ? f.date_to : '' });
     const common = { channel: f.channel, salesperson: f.salesperson, book_id: f.book_id };
     let t;
     try { t = await get('/api/dashboard/trends' + qs({ date_from: from, date_to: to, group: f.group, ...common })); }
