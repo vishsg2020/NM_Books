@@ -19,7 +19,7 @@ export async function renderList(page, { query }) {
   page.innerHTML = html`<div class="page-head"><div><h1>${dispatch ? 'Orders' : 'Sales'}</h1>
       <div class="sub">${dispatch ? 'Orders to pack, dispatch and deliver.' : state.me.own?.sales ? `The ${myChannel()} orders you made.` : myChannel() ? `${myChannel()} sales and orders.` : 'Every sale across Tele-sales, Online and Onsite.'}</div></div>
     <div class="actions">${raw(canView('dispatch') ? '<button class="btn" type="button" id="print-labels">Print labels</button>' : '')}${raw(recorders() ? '<button class="btn primary" type="button" id="add-s">Record a sale</button>' : '')}</div></div>
-    <form class="filters" id="s-filters">
+    <form class="filters even" id="s-filters">
       <div class="field grow"><label for="sf-q">Search</label><input id="sf-q" name="q" type="search" placeholder="Customer, phone, sale or order number" value="${query.q}"></div>
       ${raw(wideRole || dispatch ? `<div class="field"><label for="sf-ch">Channel</label><select id="sf-ch" name="channel">${options(['Tele-sales', 'Online', 'Onsite'], query.channel, 'All channels')}</select></div>` : '')}
       <div class="field"><label for="sf-st">Status</label><select id="sf-st" name="status">${raw(options([['open', 'Not yet dispatched'], ...STATUSES.filter(s => !(dispatch && s === 'Completed')).map(s => [s, s])], query.status, 'All except cancelled'))}</select></div>
@@ -38,13 +38,11 @@ export async function renderList(page, { query }) {
       <span>Received <b>${esc(inr(t.received))}</b></span><span>Balance <b>${esc(inr(t.balance))}</b></span>${r.truncated ? '<span>Showing the newest 500. Narrow the filters to see the rest.</span>' : ''}`;
     const any = Object.keys(q).length;
     list.innerHTML = table([
-      { label: 'Sale', cell: s => `<button class="linkbtn" type="button" data-open="${s.id}">${esc(s.sale_no)}</button><span class="sub">${esc(fmtDate(s.sale_date))}</span>` },
-      { label: 'Customer', cell: s => `${esc(s.customer_name)}<span class="sub">${esc(s.customer_phone || s.platform_order_id || '')}</span>` },
-      { label: 'Books', cell: s => `${esc(s.books)}` },
+      { label: 'Sale', cls: 'col-sale', cell: s => `<button class="linkbtn" type="button" data-open="${s.id}">${esc(s.sale_no)}</button><span class="sub">${esc(fmtDate(s.sale_date))}</span><span class="sub wrap">${esc(s.channel)}${s.platform ? ' · ' + esc(s.platform) : ''}${s.salesperson_name ? ' · ' + esc(s.salesperson_name) : ''}</span>` },
+      { label: 'Customer', cls: 'col-cust', cell: s => `${esc(s.customer_name)}<span class="sub">${esc(s.customer_phone || s.platform_order_id || '')}</span>` },
+      { label: 'Books', cls: 'col-books', cell: s => `${esc(s.books)}` },
       { label: 'Amount', cls: 'num', cell: s => `${esc(inr(s.total_amount))}${s.balance > 0 && s.status !== 'Cancelled' ? `<span class="sub${s.due_date && s.due_date < todayLocal() ? ' due' : ''}">${esc(inr(s.balance))} due</span>` : ''}` },
-      { label: 'Payment', cell: s => pill(s.payment_status).__raw + (s.returned_amount > 0 ? ' ' + pill(s.refunded_amount > 0 ? 'Refunded' : 'Returned', 'blue').__raw : '') },
-      { label: 'Status', cell: s => pill(s.status).__raw },
-      { label: 'Channel', cell: s => `${esc(s.channel)}${s.platform ? ' · ' + esc(s.platform) : ''}<span class="sub">${esc(s.salesperson_name)}</span>` },
+      { label: 'Payment & status', cls: 'col-pills', cell: s => `${pill(s.payment_status).__raw}${s.returned_amount > 0 ? ' ' + pill(s.refunded_amount > 0 ? 'Refunded' : 'Returned', 'blue').__raw : ''}<br>${pill(s.status).__raw}` },
     ], r.rows, { empty: any ? 'No sales match these filters' : 'No sales yet', emptyHint: any ? 'Clear the filters to see everything.' : (recorders() ? 'Record the first sale to see it here.' : 'Orders appear here once the sales teams record them.') });
   };
   wireFilters(page.querySelector('#s-filters'), load);

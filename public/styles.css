@@ -944,3 +944,22 @@ fieldset.wa-kinds { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; displ
   .fu-wv { display: none; }
   .fu-wk:nth-child(even) .fu-wl { visibility: hidden; }
 }
+/* Sales list (3 Dec 2026): the sale number and date on one line each, Books given the room, filters in even rows */
+table td.col-sale, table td.col-sale .sub { white-space: nowrap; }
+table td.col-cust { min-width: 130px; max-width: 220px; }
+table td.col-books { min-width: 180px; }
+table td.col-pills .pill { margin: 1px 0; }
+.filters.even { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); }
+.filters.even .field, .filters.even .field.grow { max-width: none; }
+.filters.even .field.grow { grid-column: span 2; }
+.filters.even [data-clear] { align-self: end; justify-self: start; }
+@media (max-width: 640px) {
+  .filters.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  table td.col-cust { max-width: none; }
+}
+table td.col-sale .sub.wrap { white-space: normal; max-width: 150px; }
+@media (min-width: 821px) and (max-width: 1100px) {
+  .table-wrap th, .table-wrap td { padding: 10px 8px; }
+  table td.col-books { min-width: 140px; }
+  table td.col-cust { min-width: 110px; }
+}
