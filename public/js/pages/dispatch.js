@@ -1,7 +1,8 @@
 // Dispatch report: books and sets sent out, by day or month. Replaces the "Daily Dispatch - Report" Google Form:
 // days before the app come from the imported form answers, later days from orders moved to "Dispatched".
-import { api, get, esc, html, raw, fmtDate, fmtMonth, table, options, parseHash, formData, qs, todayLocal, drawer, onSubmit, toast, canEdit } from '../core.js';
+import { api, get, esc, html, raw, inr, pill, fmtDate, fmtMonth, table, options, parseHash, formData, qs, todayLocal, drawer, onSubmit, toast, canEdit } from '../core.js';
 import { columnChart, barList } from '../charts.js';
+import { openSale } from './sales.js';
 
 const RANGES = [['month', 'This month'], ['3m', 'Last 3 months'], ['12m', 'Last 12 months'], ['all', 'All time'], ['custom', 'Custom dates']];
 const monthStart = (date, back = 0) => { let [y, m] = date.split('-').map(Number); m -= back; while (m < 1) { m += 12; y--; } return `${y}-${String(m).padStart(2, '0')}-01`; };
@@ -39,7 +40,7 @@ export async function render(page, { query }) {
     </div>
     <h2 class="top-gap">${group === 'month' ? 'Month by month' : 'Day by day'}</h2>
     ${raw(table([
-      { label: group === 'month' ? 'Month' : 'Date', cell: r => esc(label(r.period)) },
+      { label: group === 'month' ? 'Month' : 'Date', cell: r => (group === 'day' ? `<button class="linkbtn" type="button" data-orders="${esc(r.period)}" title="See the orders sent that day">${esc(label(r.period))}</button>` : esc(label(r.period))) },
       ...d.columns.map(c => ({ label: c.label, cls: 'num', cell: r => {
         const v = r.cols[c.key]; if (!v) return '<span class="muted">·</span>';
         const det = r.detail.filter(x => x.col === c.key);
@@ -53,7 +54,27 @@ export async function render(page, { query }) {
   form.addEventListener('submit', e => e.preventDefault());
   const again = () => render(page, { query: parseHash().query });
   page.querySelector('#dp-add')?.addEventListener('click', () => dayForm(today, again));
-  page.addEventListener('click', e => { const b = e.target.closest('[data-day]'); if (b) dayForm(b.dataset.day, again); });
+  page.addEventListener('click', e => {
+    const b = e.target.closest('[data-day]'); if (b) dayForm(b.dataset.day, again);
+    const o = e.target.closest('[data-orders]'); if (o) dayOrders(o.dataset.orders);
+  });
+}
+
+/** The orders behind a day of the report (3 Dec 2026): tap one to open it. */
+async function dayOrders(day) {
+  const d = await get('/api/dispatch-report/orders' + qs({ date: day }));
+  const show = () => drawer({
+    wide: true, title: `Sent on ${fmtDate(day)}`,
+    body: d.rows.length ? `<p class="muted">${d.rows.length} order${d.rows.length === 1 ? '' : 's'} moved to Dispatched in the app. Tap one to open it.</p>` + table([
+      { label: 'Order', cls: 'col-sale', cell: r => `<button class="linkbtn" type="button" data-sale="${r.id}">${esc(r.sale_no)}</button><span class="sub">${esc(r.channel)}${r.platform ? ' · ' + esc(r.platform) : ''}</span>` },
+      { label: 'Customer', cls: 'col-cust', cell: r => `${esc(r.customer_name)}<span class="sub">${esc(r.customer_phone || '')}${r.district ? ' · ' + esc(r.district) : ''}</span>` },
+      { label: 'Books', cls: 'col-books', cell: r => esc(r.books || '') },
+      { label: 'Tracking', cell: r => (r.tracking_no ? `${esc(r.tracking_no)}<span class="sub">${esc(r.courier || '')}</span>` : '<span class="muted">—</span>') },
+      { label: 'Status', cls: 'col-pills', cell: r => `${pill(r.status).__raw}${r.payment_method === 'COD' && r.due > 0 ? `<span class="sub">COD ${esc(inr(r.due))} to collect</span>` : ''}` },
+    ], d.rows) : `<div class="notice info">No order was moved to Dispatched in the app on this day. The count for ${esc(fmtDate(day))} came from a daily report.</div>`,
+    onMount: dr => dr.querySelectorAll('[data-sale]').forEach(b => b.addEventListener('click', () => openSale(b.dataset.sale))),
+  });
+  show();
 }
 
 /** The daily dispatch report: one count per book or set for a day, as in the old Google Form. */

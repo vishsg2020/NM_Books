@@ -9,6 +9,8 @@ const NEXT_LABEL = { Packing: 'Start packing', 'Ready to Dispatch': 'Mark ready 
 const payMethods = () => state.lists.payment_methods.filter(m => m !== 'COD'); // COD is how an order is placed, not how money arrives
 const sellers = () => canEdit('sales') && state.me.role !== 'dispatch';
 // Record a sale: Tele-sales and Exhibition. Online orders come in with the monthly uploads (30 Nov 2026), so the Online role has no form.
+// The person who made a sale can change it until it is dispatched (3 Dec 2026); the Admin any time.
+const ownOpen = (s, open) => open && !s.imported && sellers() && (s.salesperson_id === state.me.id || s.created_by === state.me.id);
 const recorders = () => sellers() && state.me.role !== 'online';
 // Returns and refunds (30 Nov 2026): Dispatch records what came back; the Admin or a Manager confirms the refund.
 const confirmer = () => ['admin', 'manager'].includes(state.me.role) && canEdit('sales');
@@ -23,7 +25,7 @@ export async function renderList(page, { query }) {
       <div class="field grow"><label for="sf-q">Search</label><input id="sf-q" name="q" type="search" placeholder="Customer, phone, sale or order number" value="${query.q}"></div>
       ${raw(wideRole || dispatch ? `<div class="field"><label for="sf-ch">Channel</label><select id="sf-ch" name="channel">${options(['Tele-sales', 'Online', 'Onsite'], query.channel, 'All channels')}</select></div>` : '')}
       <div class="field"><label for="sf-st">Status</label><select id="sf-st" name="status">${raw(options([['open', 'Not yet dispatched'], ...STATUSES.filter(s => !(dispatch && s === 'Completed')).map(s => [s, s])], query.status, 'All except cancelled'))}</select></div>
-      <div class="field"><label for="sf-ps">Payment</label><select id="sf-ps" name="payment_status">${raw(options([['outstanding', 'Has a balance'], ['overdue', 'Overdue'], 'Paid', 'Partially Paid', 'Unpaid', 'COD', ['returned', 'Books came back'], ...(confirmer() ? [['refund', 'Refund to confirm']] : [])], query.payment_status, 'All'))}</select></div>
+      <div class="field"><label for="sf-ps">Payment</label><select id="sf-ps" name="payment_status">${raw(options([['outstanding', 'Has a balance'], ['overdue', 'Overdue'], 'Paid', 'Partially Paid', 'Unpaid', 'COD', ['returned', 'Books came back'], ['duplicates', 'Possible duplicates'], ...(confirmer() ? [['refund', 'Refund to confirm']] : [])], query.payment_status, 'All'))}</select></div>
       ${raw(wideRole ? `<div class="field"><label for="sf-sp">Sales person</label><select id="sf-sp" name="salesperson">${options(state.people.map(p => [p.id, p.name + (p.active ? '' : ' (inactive)')]), query.salesperson, 'Everyone')}</select></div>` : '')}
       <div class="field"><label for="sf-b">Book</label><select id="sf-b" name="book_id">${raw(options(state.books.map(b => [b.id, b.name]), query.book_id, 'All books'))}</select></div>
       <div class="field"><label for="sf-f">From</label><input id="sf-f" name="date_from" type="date" value="${query.date_from}"></div>
@@ -91,7 +93,7 @@ export async function openSale(id, after = () => {}, opts = {}) {
         ${canMove && next ? `<button class="btn primary" type="button" data-move="${esc(next)}">${esc(NEXT_LABEL[next])}</button>` : ''}
         ${canMove && open && next !== 'Dispatched' ? '<button class="btn" type="button" data-move="Dispatched">Mark dispatched</button>' : ''}
         ${canPay ? '<button class="btn" type="button" id="pay-btn">Record payment</button>' : ''}
-        ${isAdmin() && s.status !== 'Cancelled' ? '<button class="btn" type="button" id="edit-btn">Edit sale</button>' : ''}
+        ${isAdmin() && s.status !== 'Cancelled' || ownOpen(s, open) ? '<button class="btn" type="button" id="edit-btn">Edit sale</button>' : ''}
         ${sellers() && open ? '<button class="btn danger" type="button" id="cancel-btn">Cancel order</button>' : ''}
         ${canReturn ? '<button class="btn" type="button" id="ret-btn">Record a return</button>' : ''}
       </div>
@@ -297,10 +299,12 @@ function cancelForm(s, after, back) {
     body: html`<form id="cancel-form" novalidate>
       <p>The books reserved for this order go back to available stock. This cannot be undone.</p>
       ${raw(s.amount_received > 0 ? `<div class="notice warn">${esc(inr(s.amount_received))} has been received on this order. Refund it to the customer outside the app; the payment stays on record.</div>` : '')}
-      <div class="field"><label for="c-r">Reason *</label><textarea id="c-r" name="reason" maxlength="300" required></textarea></div></form>`,
+      <div class="field"><span class="label">Why?</span><div class="btn-row">${raw(['Duplicate entry', 'Customer cancelled', 'Wrong order'].map(r => `<button class="btn small" type="button" data-reason="${r}">${r}</button>`).join(''))}</div></div>
+      <div class="field"><label for="c-r">Reason *</label><textarea id="c-r" name="reason" maxlength="300" required placeholder="Pick one above or type the reason"></textarea></div></form>`,
     foot: `<button class="btn" type="button" id="c-back">Keep order</button><button class="btn danger" type="submit" form="cancel-form">Cancel order</button>`,
     onMount: d => {
       d.querySelector('#c-back').addEventListener('click', back);
+      d.querySelectorAll('[data-reason]').forEach(b => b.addEventListener('click', () => { const t = d.querySelector('#c-r'); t.value = b.dataset.reason; t.focus(); }));
       onSubmit(d.querySelector('#cancel-form'), async v => { await api('POST', `/api/sales/${s.id}/cancel`, v); toast(`${s.sale_no} cancelled`); after(); back(); });
     },
   });
@@ -341,10 +345,10 @@ function editSaleForm(s, done, back) {
     wide: true, title: `Edit ${s.sale_no}`,
     body: html`<form id="es-form" novalidate>
       ${raw(s.imported ? '<div class="notice info">This order came from the old order sheet. Changing its books does not change stock.</div>' : `<div class="notice info">Changing the books also corrects stock for this ${esc(s.status.toLowerCase())} sale.</div>`)}
-      <div class="grid2">
-        <div class="field"><label for="es-date">${s.channel === 'Onsite' ? 'Visit date' : 'Sales date'}</label><input id="es-date" name="sale_date" type="date" max="${todayLocal()}" value="${s.sale_date}"></div>
-        <div class="field"><label for="es-sp">Sales person</label><select id="es-sp" name="salesperson_id">${raw(options(state.people.map(p => [p.id, p.name + (p.active ? '' : ' (inactive)')]), s.salesperson_id))}</select></div>
-      </div>
+      ${raw(isAdmin() ? `<div class="grid2">
+        <div class="field"><label for="es-date">${s.channel === 'Onsite' ? 'Visit date' : 'Sales date'}</label><input id="es-date" name="sale_date" type="date" max="${todayLocal()}" value="${esc(s.sale_date)}"></div>
+        <div class="field"><label for="es-sp">Sales person</label><select id="es-sp" name="salesperson_id">${options(state.people.map(p => [p.id, p.name + (p.active ? '' : ' (inactive)')]), s.salesperson_id)}</select></div>
+      </div>` : '<div class="notice info">You can change this order until it is dispatched. Its date and sales person stay as they are.</div>')}
       <div class="grid2">
         <div class="field"><label for="es-name">Customer name *</label><input id="es-name" name="customer_name" maxlength="150" value="${s.customer_name}"></div>
         <div class="field"><label for="es-phone">Customer contact number</label><input id="es-phone" name="customer_phone" type="tel" maxlength="30" value="${s.customer_phone}">

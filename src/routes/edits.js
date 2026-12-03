@@ -1,25 +1,33 @@
 'use strict';
-// Corrections by the Admin: change a saved sale, change or remove a payment, remove a call. (Visits were removed on 30 Nov 2026.)
+// Corrections by the Admin: change a saved sale (the sale's own sales person may too, until it is dispatched — 3 Dec 2026), change or remove a payment, remove a call. (Visits were removed on 30 Nov 2026.)
 // Every correction needs a reason and is written to the history with the old and new values.
 const { audit } = require('../audit');
 const { moveStock, saleStock } = require('../stock');
 const { findOrCreateCustomer } = require('./customers');
 const { getLists } = require('../settings');
-const { bad, notFound, unprocessable, str, int, money, date, oneOf, idParam, today, inr } = require('../util');
+const { bad, notFound, forbidden, unprocessable, str, int, money, date, oneOf, idParam, today, inr } = require('../util');
 
 const OPEN = ['Confirmed', 'Packing', 'Ready to Dispatch'];
 
-module.exports = (app, { db, requireAdmin }) => {
+module.exports = (app, { db, requireAdmin, perm }) => {
   const { paymentStatus } = require('./sales');
   const { otherTitle, sameLines } = require('./sales-create');
 
   // ── Change a saved sale ──────────────────────────────────────────────────
-  app.patch('/api/sales/:id', requireAdmin, async (req, res) => {
+  // The Admin: any sale, any time. The person who made the sale (its sales person, or who saved it): only until it is dispatched,
+  // and not its date or sales person, which decide whose target it counts for.
+  app.patch('/api/sales/:id', perm('sales'), async (req, res) => {
     const b = req.body; const id = idParam(req.params.id);
     const reason = str(b.reason, { required: true, name: 'Reason', max: 300 });
     const sale = await db.get('SELECT * FROM sales WHERE id = ?', [id]);
     if (!sale) throw notFound('Sale');
     if (sale.status === 'Cancelled') throw unprocessable('A cancelled sale cannot be changed');
+    if (req.user.role !== 'admin') {
+      if (req.user.role === 'dispatch' || (sale.salesperson_id !== req.user.id && sale.created_by !== req.user.id)) throw forbidden();
+      if (!OPEN.includes(sale.status) || sale.import_ref) throw unprocessable(`This order is ${sale.status}: only the Admin can change it now.`);
+      if (b.salesperson_id !== undefined && Number(b.salesperson_id) !== sale.salesperson_id) throw forbidden();
+      if (b.sale_date !== undefined && b.sale_date !== sale.sale_date) throw forbidden();
+    }
     if (sale.returned_amount > 0 && b.items !== undefined) throw unprocessable('Books have come back on this order, so its books cannot be changed any more. Record what else came back as a return.');
     const lists = await getLists(db);
     const oldItems = await db.all('SELECT book_id, qty, unit_price, title FROM sale_items WHERE sale_id = ? ORDER BY id', [id]);

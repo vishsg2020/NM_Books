@@ -111,6 +111,7 @@ function createApp(db) {
   require('./routes/settings')(app, ctx);
   require('./routes/edits')(app, ctx);
   require('./routes/dispatch-report')(app, ctx);
+  require('./routes/dispatch-work')(app, ctx);
   require('./routes/imports')(app, ctx);
   require('./routes/access')(app, ctx);
   require('./routes/insights')(app, ctx);

@@ -1205,3 +1205,94 @@ test('3 Dec 2026: Feature use — counts by role (never by person), the report, 
   await FU.ingest(db, 'telesales', { device: 'desktop', events: [{ k: 'field_error', name: 's-form', detail: 'PIN code', n: 10 }] });
   assert.equal(await again(), false); // 22 vs 12: shown again
 });
+
+test('3 Dec 2026: duplicate warning — same contact number and books within 3 days; Save anyway; the Possible duplicates filter', async () => {
+  const base = { customer_name: 'Dup Buyer', customer_phone: '9700000777', address: 'House 7, Temple Road', state: 'Kerala', location: 'Thrissur', pin: '680001', items: [{ book_id: maam.id, qty: 2 }] };
+  const first = ok(await T.post('/api/sales', base));
+  // the same order again is stopped with a pointer to the first one
+  const r = await T.post('/api/sales', base);
+  assert.equal(r.status, 409); assert.equal(r.data.code, 'POSSIBLE_DUPLICATE');
+  assert.equal(r.data.duplicates[0].sale_no, first.sale_no); assert.match(r.data.error, new RegExp(first.sale_no));
+  // different books, or a different number, is a new order
+  ok(await T.post('/api/sales', { ...base, items: [{ book_id: maam.id, qty: 1 }] }));
+  ok(await T.post('/api/sales', { ...base, customer_phone: '9700000778' }));
+  // Save anyway saves it, and the Possible duplicates filter finds the pair
+  const second = ok(await T.post('/api/sales', { ...base, confirm_duplicate: true }));
+  const list = ok(await M.get('/api/sales?payment_status=duplicates&limit=200'), 200);
+  const nos = list.rows.map(s => s.sale_no);
+  assert.ok(nos.includes(first.sale_no) && nos.includes(second.sale_no), nos.join());
+  // once one of them is cancelled, the pair is gone from the filter and a repeat is no longer a duplicate of it
+  ok(await A.post(`/api/sales/${second.id}/cancel`, { reason: 'Duplicate' }), 200);
+  const after = ok(await M.get('/api/sales?payment_status=duplicates&limit=200'), 200);
+  assert.ok(!after.rows.some(s => s.sale_no === first.sale_no));
+  // more than 3 days apart is not a duplicate
+  await db.run(`UPDATE sales SET sale_date = '2026-11-10' WHERE id = ?`, [first.id]);
+  ok(await T.post('/api/sales', base));
+});
+
+test('3 Dec 2026: the person who made a sale can change or cancel it until it is dispatched; the Admin any time', async () => {
+  const s = ok(await T.post('/api/sales', { customer_name: 'Own Edit', customer_phone: '9700000881', address: 'House 8, Temple Road', state: 'Kerala', location: 'Thrissur', pin: '680001', items: [{ book_id: maam.id, qty: 1 }] }));
+  const other = ok(await A.post('/api/sales', { channel: 'Tele-sales', customer_name: 'Not Mine', customer_phone: '9700000882', address: 'House 9, Temple Road', state: 'Kerala', location: 'Thrissur', pin: '680001', items: [{ book_id: maam.id, qty: 1 }] }));
+  // their own open order: books, address and remarks can change, with a reason in the history
+  ok(await T.patch(`/api/sales/${s.id}`, { reason: 'Customer wanted two', address: 'House 8A, Temple Road', items: [{ book_id: maam.id, qty: 2, unit_price: 250 }] }), 200);
+  const ch = ok(await T.get(`/api/sales/${s.id}`), 200);
+  assert.equal(ch.items[0].qty, 2); assert.equal(ch.address, 'House 8A, Temple Road');
+  assert.ok(ch.history.some(h => h.action === 'changed' && h.reason === 'Customer wanted two'));
+  assert.equal((await T.patch(`/api/sales/${s.id}`, { remarks: 'no reason' })).status, 400);
+  // not the date or the sales person (they decide whose target it counts for), and not someone else's sale
+  assert.equal((await T.patch(`/api/sales/${s.id}`, { reason: 'x', salesperson_id: ids.manager })).status, 403);
+  assert.equal((await T.patch(`/api/sales/${s.id}`, { reason: 'x', sale_date: '2026-11-15' })).status, 403);
+  assert.equal((await T.patch(`/api/sales/${other.id}`, { reason: 'x', remarks: 'mine?' })).status, 403);
+  assert.equal((await D.patch(`/api/sales/${s.id}`, { reason: 'x', remarks: 'dispatch' })).status, 403);
+  // once it is dispatched, only the Admin
+  ok(await D.post(`/api/sales/${s.id}/status`, { status: 'Dispatched' }), 200);
+  assert.equal((await T.patch(`/api/sales/${s.id}`, { reason: 'x', remarks: 'late' })).status, 422);
+  ok(await A.patch(`/api/sales/${s.id}`, { reason: 'Admin note', remarks: 'late' }), 200);
+  // "Delete" is Cancel with a reason such as Duplicate entry: the books go back to stock and it stays on record
+  const dup = ok(await T.post('/api/sales', { customer_name: 'Own Edit', customer_phone: '9700000881', address: 'House 8A, Temple Road', state: 'Kerala', location: 'Thrissur', pin: '680001', items: [{ book_id: maam.id, qty: 3 }] }));
+  const c = ok(await T.post(`/api/sales/${dup.id}/cancel`, { reason: 'Duplicate entry' }), 200);
+  assert.equal(c.status, 'Cancelled'); assert.equal(c.cancel_reason, 'Duplicate entry');
+});
+
+test('3 Dec 2026: To pack, COD to collect (tick several, mark received) and the orders behind a day of the Dispatch report', async () => {
+  const mk = (n, extra = {}) => T.post('/api/sales', { customer_name: `Pack ${n}`, customer_phone: `97000009${String(n).padStart(2, '0')}`, address: `House ${n}, Post Road`, state: 'Kerala', location: 'Kollam', pin: '691001', items: [{ book_id: maam.id, qty: 1 }], ...extra });
+  const a = ok(await mk(1, { payment_method: 'COD', amount_received: 0 })), b = ok(await mk(2, { payment_method: 'COD', amount_received: 0 }));
+  const c = ok(await mk(3, { payment_method: 'UPI', amount_received: 250 }));
+  // To pack: Dispatch, Manager and Admin; not Tele-sales
+  assert.equal((await T.get('/api/to-pack')).status, 403);
+  const tp = ok(await D.get('/api/to-pack'), 200);
+  const ra = tp.rows.find(r => r.id === a.id);
+  assert.ok(ra && tp.rows.some(r => r.id === c.id)); assert.equal(ra.pin, '691001'); assert.equal(ra.district, 'Kollam'); assert.match(ra.books, /Maambazham/);
+  assert.equal(ra.cod_due, a.total_amount); assert.equal(tp.rows.find(r => r.id === c.id).cod_due, 0);
+  assert.ok(tp.counts.Confirmed >= 3);
+  ok(await M.get('/api/to-pack?status=Packing'), 200);
+  // send all three
+  for (const s of [a, b, c]) ok(await D.post(`/api/sales/${s.id}/status`, { status: 'Dispatched' }), 200);
+  assert.ok(!ok(await D.get('/api/to-pack'), 200).rows.some(r => r.id === a.id));
+  // COD to collect: only the COD ones
+  const cod = ok(await D.get('/api/cod-to-collect'), 200);
+  assert.ok(cod.rows.some(r => r.id === a.id) && cod.rows.some(r => r.id === b.id)); assert.ok(!cod.rows.some(r => r.id === c.id));
+  assert.equal(cod.rows.find(r => r.id === a.id).days, 0); assert.ok(!cod.methods.includes('COD'));
+  assert.equal((await T.get('/api/cod-to-collect')).status, 403);
+  assert.equal((await T.post('/api/cod-to-collect/paid', { ids: [a.id], method: 'Bank Transfer' })).status, 403);
+  assert.equal((await D.post('/api/cod-to-collect/paid', { ids: [a.id], method: 'COD' })).status, 400);
+  assert.equal((await D.post('/api/cod-to-collect/paid', { ids: [c.id], method: 'Bank Transfer' })).status, 422); // not a COD order
+  // tick two and mark them received: each paid in full, with a payment and a history line
+  const r = ok(await D.post('/api/cod-to-collect/paid', { ids: [a.id, b.id, c.id], method: 'Bank Transfer', note: 'India Post COD' }), 200);
+  assert.deepEqual(r.done.map(x => x.id).sort(), [a.id, b.id].sort()); assert.equal(r.skipped.length, 1); assert.equal(r.total, a.total_amount + b.total_amount);
+  const sa = ok(await M.get(`/api/sales/${a.id}`), 200);
+  assert.equal(sa.balance, 0); assert.equal(sa.payment_status, 'Paid'); assert.equal(sa.payments.at(-1).note, 'India Post COD'); assert.equal(sa.payments.at(-1).method, 'Bank Transfer');
+  assert.ok(sa.history.some(h => h.action === 'payment_recorded'));
+  assert.ok(!ok(await D.get('/api/cod-to-collect'), 200).rows.some(x => x.id === a.id));
+  // the orders behind a day of the Dispatch report
+  const day = (await db.get(`SELECT to_char(at::timestamptz AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS d FROM stock_movements WHERE sale_id = ? AND type = 'Stock dispatched'`, [a.id])).d;
+  const orders = ok(await D.get(`/api/dispatch-report/orders?date=${day}`), 200);
+  assert.ok([a.id, b.id, c.id].every(id => orders.rows.some(o => o.id === id)));
+  // a COD order sent more than 4 days ago and unpaid is late, and counts on the menu
+  const late = ok(await mk(4, { payment_method: 'COD', amount_received: 0 }));
+  ok(await D.post(`/api/sales/${late.id}/status`, { status: 'Dispatched' }), 200);
+  await db.run(`UPDATE stock_movements SET at = '2026-11-01T10:00:00.000Z' WHERE sale_id = ? AND type = 'Stock dispatched'`, [late.id]);
+  const l = ok(await D.get('/api/cod-to-collect'), 200).rows.find(x => x.id === late.id);
+  assert.ok(l.late); assert.ok(l.days > 4);
+  assert.ok(ok(await D.get('/api/menu-counts'), 200).cod >= 1);
+});

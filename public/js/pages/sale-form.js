@@ -199,10 +199,28 @@ export async function saleForm({ customer = null, after = () => {}, callId = nul
         const body = { ...v, channel: fair ? 'Onsite' : channel, items, request_key: requestKey, call_id: callId || undefined, gift_pack: !fair && !!v.gift_pack };
         if (channel === 'Tele-sales') { body.delivery_charge = Number(form.dataset.delivery) || 0; body.cod_charge = Number(form.dataset.cod) || 0; }
         if (channel === 'Exhibition') { body.handed_over = true; if (v.location_name) keepFair(v.location_name.trim()); }
-        const sale = await api('POST', '/api/sales', body);
+        let sale;
+        try { sale = await api('POST', '/api/sales', { ...body, confirm_duplicate: form.dataset.dupOk === '1' || undefined }); }
+        catch (e) {
+          // The same contact number and books as an order from the last 3 days: show it, and let them save anyway.
+          if (e.data && e.data.code === 'POSSIBLE_DUPLICATE') { showDuplicate(form, e); return false; }
+          throw e;
+        }
         close(); toast(`${sale.sale_no} saved`); after(sale);
         extraToast(sale.id); // a big order that counts for the person's target: show what it earned them
       });
     },
   });
+}
+
+/** "This looks like S-007673…": open the earlier order in a new tab, or press Save anyway for a real repeat order. */
+function showDuplicate(form, e) {
+  form.querySelector('.dup-box')?.remove();
+  const box = document.createElement('div');
+  box.className = 'notice warn dup-box'; box.setAttribute('role', 'alert');
+  const links = (e.data.duplicates || []).map(d => `<a href="#/sales?open=${d.id}" target="_blank" rel="noopener">Open ${esc(d.sale_no)}</a>`).join(' · ');
+  box.innerHTML = `<p><strong>Possible duplicate.</strong> ${esc(e.message)}</p><div class="btn-row">${links}<button class="btn small" type="button" data-dup-ok>Save anyway</button></div>`;
+  form.prepend(box);
+  box.scrollIntoView({ block: 'nearest' });
+  box.querySelector('[data-dup-ok]').addEventListener('click', () => { form.dataset.dupOk = '1'; form.requestSubmit(); });
 }

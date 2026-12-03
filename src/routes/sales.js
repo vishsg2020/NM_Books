@@ -76,6 +76,12 @@ module.exports = (app, { db, perm, access }) => {
     if (q.payment_status === 'outstanding') where.push(`GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0) > 0 AND s.status <> 'Cancelled'`);
     else if (q.payment_status === 'refund') where.push(`EXISTS (SELECT 1 FROM sale_returns r WHERE r.sale_id = s.id AND r.refund_status = 'Waiting')`);
     else if (q.payment_status === 'returned') where.push('s.returned_amount > 0');
+    // Possible duplicates: another live order with the same contact number and the same books, within 3 days.
+    else if (q.payment_status === 'duplicates') where.push(`s.status <> 'Cancelled' AND COALESCE(s.customer_phone, '') <> '' AND EXISTS (
+      SELECT 1 FROM sales o WHERE o.id <> s.id AND o.customer_phone = s.customer_phone AND o.status <> 'Cancelled'
+        AND ABS(o.sale_date::date - s.sale_date::date) <= 3
+        AND (SELECT string_agg(i.book_id::text || 'x' || i.qty::text, ',' ORDER BY i.book_id, i.qty) FROM sale_items i WHERE i.sale_id = o.id)
+          = (SELECT string_agg(i.book_id::text || 'x' || i.qty::text, ',' ORDER BY i.book_id, i.qty) FROM sale_items i WHERE i.sale_id = s.id))`);
     else if (q.payment_status === 'overdue') { where.push(`GREATEST(s.total_amount - s.returned_amount - s.amount_received + s.refunded_amount, 0) > 0 AND s.status <> 'Cancelled' AND s.due_date < @today`); p.today = today(); }
     else if (q.payment_status) { where.push('s.payment_status = @ps'); p.ps = oneOf(q.payment_status, PAY_STATUSES, { name: 'Payment status' }); }
     if (q.salesperson) { where.push('s.salesperson_id = @sp'); p.sp = idParam(q.salesperson); }

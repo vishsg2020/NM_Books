@@ -955,7 +955,7 @@ table td.col-pills .pill { margin: 1px 0; }
 .filters.even [data-clear] { align-self: end; justify-self: start; }
 @media (max-width: 640px) {
   .filters.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  table td.col-cust { max-width: none; }
+  table td.col-cust, table td.col-addr { max-width: none; }
 }
 table td.col-sale .sub.wrap { white-space: normal; max-width: 150px; }
 @media (min-width: 821px) and (max-width: 1100px) {
@@ -963,3 +963,12 @@ table td.col-sale .sub.wrap { white-space: normal; max-width: 150px; }
   table td.col-books { min-width: 140px; }
   table td.col-cust { min-width: 110px; }
 }
+
+/* To pack and COD to collect (3 Dec 2026) */
+table td.col-tick, table th.col-tick { width: 36px; }
+table td.col-tick input { width: 20px; height: 20px; }
+table td.col-addr { min-width: 180px; max-width: 280px; }
+table td.col-addr .sub { white-space: normal; }
+table td.col-pills .next-step { margin-top: 6px; }
+.sticky-bar { position: sticky; top: 0; z-index: 2; background: var(--paper); padding: 8px 0; align-items: center; }
+.sticky-bar .muted { flex: 1; }

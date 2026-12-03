@@ -30,6 +30,10 @@ function sameLines(items) {
   if (new Set(keys).size !== keys.length) throw bad('The same book is on two lines. Put it on one line with the full quantity.', { field: 'Books' });
 }
 
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const shortDate = day => `${Number(day.slice(8, 10))} ${MON[Number(day.slice(5, 7)) - 1]}`; // 2026-12-03 → 3 Dec
+const addDays = (day, n) => { const d = new Date(day + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
 module.exports = (app, { db, load, perm }) => {
   const { paymentStatus, CHANNELS, METHODS } = require('./sales');
 
@@ -126,6 +130,23 @@ module.exports = (app, { db, load, perm }) => {
     if (channel === 'Onsite' && !exhibition && total - received > 0 && !dueDate) throw bad(`Give the due date for the ${inr(total - received)} still to be paid`, { field: 'Due date' });
     const remarks = str(b.remarks, { name: 'Remarks', max: 1000 });
     const status = handedOver ? 'Completed' : 'Confirmed';
+
+    // A possible duplicate: the same contact number and the same books (and quantities) on an order from the last 3 days.
+    // The form shows the earlier order; "Save anyway" sends confirm_duplicate for a real repeat order.
+    // Not for an exhibition: the books are handed over there and then, and a fair contact number buys many times.
+    if (phone && !exhibition && b.confirm_duplicate !== true) {
+      const mine = items.map(i => `${i.book_id}x${i.qty}`).sort().join(',');
+      const recent = await db.all(`SELECT s.id, s.sale_no, s.sale_date, s.status, u.name AS by_name,
+          (SELECT string_agg(i.book_id::text || 'x' || i.qty::text, ',') FROM sale_items i WHERE i.sale_id = s.id) AS sig
+        FROM sales s LEFT JOIN users u ON u.id = s.salesperson_id
+        WHERE s.customer_phone = ? AND s.status <> 'Cancelled' AND s.sale_date >= ? ORDER BY s.id DESC LIMIT 20`, [phone, addDays(saleDate, -3)]);
+      const same = recent.filter(r => (r.sig || '').split(',').sort().join(',') === mine);
+      if (same.length) {
+        const d = same[0];
+        throw conflict(`This looks like ${d.sale_no}, saved on ${shortDate(d.sale_date)}${d.by_name ? ' by ' + d.by_name : ''}: the same contact number and the same books. Open it, or save anyway if this is a new order.`,
+          { code: 'POSSIBLE_DUPLICATE', duplicates: same.map(r => ({ id: r.id, sale_no: r.sale_no, sale_date: r.sale_date, by_name: r.by_name, status: r.status })) });
+      }
+    }
 
     if (f.platform_order_id) {
       const dupe = await db.get(`SELECT sale_no FROM sales WHERE platform = ? AND lower(platform_order_id) = lower(?) AND status <> 'Cancelled'`, [f.platform, f.platform_order_id]);

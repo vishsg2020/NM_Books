@@ -15,12 +15,13 @@ import * as followups from './pages/followups.js';
 import * as insights from './pages/insights.js';
 import * as pricelist from './pages/pricelist.js';
 import * as delivery from './pages/delivery.js';
+import * as dispatchWork from './pages/dispatch-work.js';
 import * as targets from './pages/targets.js';
 import * as usagePage from './pages/usage.js';
 import { createTracker } from './usage.js';
 
 // Feature use: counts per role and phone/computer, never per person (see public/js/usage.js).
-const tracker = createTracker({ url: '/api/usage', tasks: ['s-form', 'pay-form', 'r-form', 'rf-form', 'call-form', 'dc-form', 'sc-line', 'rv-form', 'wi-form', 'c-form', 'fl-form', 'aw-form'] });
+const tracker = createTracker({ url: '/api/usage', tasks: ['s-form', 'pay-form', 'r-form', 'rf-form', 'call-form', 'dc-form', 'sc-line', 'rv-form', 'wi-form', 'c-form', 'fl-form', 'aw-form', 'cod-form'] });
 
 const app = document.getElementById('app');
 // Each menu item shows when the role can view one of its areas (Settings → Roles & access). Settings is Admin only.
@@ -35,6 +36,8 @@ const NAV = [
     { path: 'webimport', label: 'Website orders', area: 'webimport' },
   ] },
   { group: 'Dispatch', items: [
+    { path: 'packing', label: 'To pack', area: 'dispatch' },
+    { path: 'cod', label: 'COD to collect', area: 'dispatch' },
     { path: 'delivery', label: 'Delivery check', area: 'delivery' },
     { path: 'dispatch', label: 'Dispatch report', area: ['dispatch', 'reports'] },
   ] },
@@ -60,7 +63,7 @@ const showItem = i => (i.admin ? isAdmin() : canView(i.area)) && (!i.only || sta
 // The area each page belongs to. `edits`: the page has something to change, so View alone gets the view-only note.
 const PAGE_AREA = {
   dashboard: { area: 'dashboard' }, sales: { area: 'sales', edits: true }, customers: { area: 'customers', edits: true }, customer: { area: 'customers', edits: true }, followups: { area: 'customers', edits: true }, insights: { area: 'insights' }, prices: { area: 'prices' }, delivery: { area: 'delivery', edits: true },
-  dispatch: { area: ['dispatch', 'reports'], edits: 'dispatch' }, webimport: { area: 'webimport', edits: true }, calls: { area: 'calls', edits: true },
+  dispatch: { area: ['dispatch', 'reports'], edits: 'dispatch' }, packing: { area: 'dispatch', edits: true }, cod: { area: 'dispatch', edits: true }, webimport: { area: 'webimport', edits: true }, calls: { area: 'calls', edits: true },
   callreport: { area: ['calls', 'reports'] }, targets: { area: 'targets' }, usage: { area: 'usage' }, books: { area: 'books', edits: true },
   inventory: { area: 'stock', edits: true }, stockcount: { area: 'stockcount', edits: true }, profit: { area: 'profit', edits: true }, settings: { admin: true }, users: { admin: true },
 };
@@ -74,6 +77,8 @@ const ROUTES = {
   insights: insights.render,
   prices: pricelist.render,
   delivery: delivery.render,
+  packing: dispatchWork.renderPacking,
+  cod: dispatchWork.renderCod,
   targets: targets.render,
   usage: usagePage.render,
   calls: calls.renderList,

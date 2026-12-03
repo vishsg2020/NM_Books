@@ -190,7 +190,7 @@ export function onSubmit(form, handler) {
     const btns = [...document.querySelectorAll(`button[form="${form.id}"], #${form.id} button[type=submit]`)];
     btns.forEach(b => { b.disabled = true; b.dataset.label = b.textContent; b.textContent = 'Saving…'; });
     const ev = (name, more) => window.dispatchEvent(new CustomEvent(name, { detail: { id: form.id, ...more } }));
-    try { clearFormError(form); ev('nm:form-submit'); await handler(formData(form), e); ev('nm:form-saved'); }
+    try { clearFormError(form); ev('nm:form-submit'); if (await handler(formData(form), e) !== false) ev('nm:form-saved'); } // false: stopped on purpose (e.g. a duplicate warning), not saved
     catch (err) { ev('nm:form-error', { field: err && err.data && err.data.field }); if (form.isConnected) showFormError(form, err); else toast(err.message || String(err), 'error'); }
     finally { busy = false; btns.forEach(b => { if (b.isConnected) { b.disabled = false; b.textContent = b.dataset.label; } }); }
   });
