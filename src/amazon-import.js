@@ -39,9 +39,13 @@ function ist(v) {
   const d = new Date(t + 330 * 60000).toISOString();
   return { day: d.slice(0, 10), at: new Date(t).toISOString() };
 }
-/** What the app does with an Amazon status. */
-function targetOf(status) {
+/** Amazon SKUs of books we no longer sell: saved under Other titles with this name, without a warning. */
+const KNOWN_OTHER = { NML004: 'Vith – Jeeshma Krishnan' };
+/** What the app does with an Amazon status. Amazon's older reports leave a delivered order at plain "Shipped":
+ *  past 30 days after the order that counts as delivered. */
+function targetOf(status, orderDay = null) {
   const s = String(status || '').toLowerCase();
+  if (s === 'shipped' && orderDay) { const d = new Date(today() + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 30); if (orderDay < d.toISOString().slice(0, 10)) return 'Delivered'; }
   if (s.startsWith('cancel')) return 'Cancelled';
   if (s.includes('returned to seller')) return 'Returned';
   if (s.includes('returning to seller')) return 'Returning';
@@ -56,6 +60,17 @@ function isbn13(asin) {
   const core = '978' + a.slice(0, 9);
   const sum = [...core].reduce((s, c, i) => s + Number(c) * (i % 2 ? 3 : 1), 0);
   return core + ((10 - (sum % 10)) % 10);
+}
+
+/** Several reports → orders: an order in more than one keeps the version from the report updated last. */
+function readReports(texts) {
+  const all = new Map(); const unreadable = [];
+  for (const { name, text } of texts) {
+    const r = readReport(text);
+    for (const u of r.unreadable) unreadable.push(texts.length > 1 ? `${name}: ${u}` : u);
+    for (const o of r.orders) { const had = all.get(o.id); if (!had || o.updated_at >= had.updated_at) all.set(o.id, o); }
+  }
+  return { orders: [...all.values()].sort((a, b) => (a.at < b.at ? -1 : 1)), unreadable };
 }
 
 /** The report's text → orders. Lines of one order are put together; cancelled lines (quantity 0) are dropped. */
@@ -120,8 +135,10 @@ async function importAmazonOrders(db, user, orders, { dry = false, file = '' } =
 
   const plan = [];
   for (const o of orders) {
-    const target = targetOf(o.status);
-    const lines = o.lines.map(l => { const b = match(l); const u = `${l.sku} (${l.name.split('|')[0].trim().slice(0, 60)})`; if (b === other && !sum.unknown.includes(u)) sum.unknown.push(u); return { ...l, book: b }; });
+    const target = targetOf(o.status, o.date);
+    const lines = o.lines.map(l => {
+      if (KNOWN_OTHER[l.sku]) return { ...l, name: KNOWN_OTHER[l.sku], book: other };
+      const b = match(l); const u = `${l.sku} (${l.name.split('|')[0].trim().slice(0, 60)})`; if (b === other && !sum.unknown.includes(u)) sum.unknown.push(u); return { ...l, book: b }; });
     const total = lines.reduce((a, l) => a + l.total, 0);
     const fee = lines.reduce((a, l) => a + l.qty * Number(l.book.fee || 0), 0);
     for (const l of lines) if (!l.book.has_fee && l.book !== other && !sum.fees_missing.includes(l.book.name)) sum.fees_missing.push(l.book.name);
@@ -158,7 +175,11 @@ async function importAmazonOrders(db, user, orders, { dry = false, file = '' } =
   await db.tx(async t => {
     let amz = await t.get(`SELECT id FROM users WHERE lower(email) = 'amazon@imported.invalid'`);
     if (!amz) amz = await t.get(`INSERT INTO users (name, email, password_hash, role, active) VALUES ('Amazon upload', 'amazon@imported.invalid', ?, 'online', 0) RETURNING id`, [hashPassword(crypto.randomBytes(24).toString('base64url'))]);
+    // History (no stock, no return) goes in a few bulk inserts, so a year of orders saves within the server's time limit.
+    const bulk = plan.filter(p => p.action === 'add' && !p.tracked && p.target !== 'Returned');
+    if (bulk.length) await addHistory(t, user, amz.id, bulk);
     for (const p of plan) {
+      if (p.action === 'add' && bulk.includes(p)) continue;
       if (p.action === 'add') await addOrder(t, user, amz.id, p);
       else if (p.action === 'update') await advance(t, user, p.ex, p.target, p.o);
       else if (p.action === 'same' && p.quiet) await t.run('UPDATE sales SET platform_status = ?, updated_at = now_iso() WHERE id = ?', [p.o.status, p.ex.id]);
@@ -179,26 +200,44 @@ function changeOf(s, target, o) {
   return RANK[want] > (RANK[s.status] ?? 99) ? `${s.status} → ${want}` : null;
 }
 
+const addressOf = o => [o.city, o.state].filter(Boolean).join(', ') + (o.pin ? ' ' + o.pin : '');
+/** One line per book; a book not in the Book Master goes under Other titles with Amazon's name for it. */
+function itemsOf(lines) {
+  const merged = new Map();
+  for (const l of lines) {
+    const title = l.book.no_stock ? (l.name.split(/\s*[|[]/)[0].trim() || l.sku).slice(0, 120) : null;
+    const k = `${l.book.id}|${title || ''}`.toLowerCase();
+    const m = merged.get(k) || { book: l.book, qty: 0, total: 0, title }; m.qty += l.qty; m.total += l.total; merged.set(k, m);
+  }
+  return [...merged.values()].map(m => ({ ...m, unit: Math.round(m.total / m.qty) }));
+}
+
+async function addHistory(t, user, amzId, list) {
+  const W = require('./website-import');
+  let n = await W.reserve(t, 'sale_number_seq', list.length);
+  const STATUS = { Delivered: 'Delivered', Dispatched: 'Dispatched', Returning: 'Dispatched', Confirmed: 'Confirmed' };
+  const saved = await W.insertMany(t, 'sales', ['sale_no', 'sale_date', 'channel', 'salesperson_id', 'customer_name', 'address', 'platform', 'platform_order_id', 'platform_status', 'status',
+    'total_amount', 'amount_received', 'payment_method', 'payment_status', 'remarks', 'import_ref', 'created_by', 'created_at'],
+  list.map(({ o, total }) => ['S-' + String(n++).padStart(6, '0'), o.date, 'Online', amzId, 'Amazon buyer', addressOf(o), 'Amazon', o.id, o.status, null,
+    total, total, 'Amazon', 'Paid', `Amazon order ${o.id}${o.business ? ' (business order)' : ''}. Ship to ${addressOf(o)}.`, 'AMZ-' + o.id, user.id, o.at]).map((r, i) => { r[9] = STATUS[list[i].target]; return r; }),
+  'RETURNING id, import_ref');
+  const id = new Map(saved.map(r => [r.import_ref, r.id]));
+  await W.insertMany(t, 'sale_items', ['sale_id', 'book_id', 'qty', 'unit_price', 'line_total', 'title'],
+    list.flatMap(({ o, lines }) => itemsOf(lines).map(m => [id.get('AMZ-' + o.id), m.book.id, m.qty, m.unit, m.total, m.title])));
+  await W.insertMany(t, 'payments', ['sale_id', 'amount', 'method', 'paid_on', 'note', 'user_id'],
+    list.map(({ o, total }) => [id.get('AMZ-' + o.id), total, 'Amazon', o.date, 'Paid on Amazon', user.id]));
+}
+
 async function addOrder(t, user, amzId, p) {
   const { o, lines, target, tracked, total } = p;
   const { n } = await t.get(`SELECT nextval('sale_number_seq') AS n`);
-  const address = [o.city, o.state].filter(Boolean).join(', ') + (o.pin ? ' ' + o.pin : '');
+  const address = addressOf(o);
   const s = await t.get(`INSERT INTO sales (sale_no, sale_date, channel, salesperson_id, customer_name, address, platform, platform_order_id, platform_status, status,
       total_amount, amount_received, payment_method, payment_status, remarks, import_ref, created_by, created_at)
     VALUES (?,?,'Online',?, 'Amazon buyer', ?, 'Amazon', ?, ?, 'Confirmed', ?, ?, 'Amazon', 'Paid', ?, ?, ?, ?) RETURNING id, sale_no`,
   ['S-' + String(n).padStart(6, '0'), o.date, amzId, address, o.id, o.status, total, total,
     `Amazon order ${o.id}${o.business ? ' (business order)' : ''}. Ship to ${address}.`, tracked ? null : 'AMZ-' + o.id, user.id, o.at]);
-  const merged = new Map();
-  // One line per book; a book not in the Book Master goes under Other titles with Amazon's name for it.
-  for (const l of lines) {
-    const title = l.book.no_stock ? (l.name.split('|')[0].trim() || l.sku).slice(0, 120) : null;
-    const k = `${l.book.id}|${title || ''}`.toLowerCase();
-    const m = merged.get(k) || { book: l.book, qty: 0, total: 0, title }; m.qty += l.qty; m.total += l.total; merged.set(k, m);
-  }
-  for (const m of merged.values()) {
-    const unit = Math.round(m.total / m.qty);
-    await t.run('INSERT INTO sale_items (sale_id, book_id, qty, unit_price, line_total, title) VALUES (?,?,?,?,?,?)', [s.id, m.book.id, m.qty, unit, m.total, m.title]);
-  }
+  for (const m of itemsOf(lines)) await t.run('INSERT INTO sale_items (sale_id, book_id, qty, unit_price, line_total, title) VALUES (?,?,?,?,?,?)', [s.id, m.book.id, m.qty, m.unit, m.total, m.title]);
   // The few rupees a rounded unit price leaves are kept in the total as paid.
   await t.run('INSERT INTO payments (sale_id, amount, method, paid_on, note, user_id) VALUES (?,?,?,?,?,?)', [s.id, total, 'Amazon', o.date, 'Paid on Amazon', user.id]);
   if (tracked) for (const it of await saleStock(t, s.id)) await moveStock(t, { bookId: it.book_id, type: 'Stock reserved', qty: it.qty, saleId: s.id, user, note: 'Amazon order' });
@@ -258,4 +297,4 @@ async function returned(t, user, saleId, o) {
   await audit(t, user, 'sale', saleId, 'return_recorded', { returned_amount: s.returned_amount }, { return_id: r.id, amount, from: 'Amazon upload' });
 }
 
-module.exports = { readReport, importAmazonOrders, targetOf, isbn13, STOCK_FROM, SKU_MAP };
+module.exports = { readReport, readReports, importAmazonOrders, targetOf, isbn13, STOCK_FROM, SKU_MAP };

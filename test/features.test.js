@@ -1376,3 +1376,25 @@ test('6 Dec 2026: ISBN in the Book Master; the Amazon order upload (preview, add
   const st = ok(await A.get('/api/imports/amazon'), 200);
   assert.equal(st.history.length, 3); assert.equal(st.history[0].updated, 3); assert.equal(st.due, false);
 });
+
+test('6 Dec 2026: Amazon upload takes several reports at once; old plain "Shipped" counts as delivered; Vith goes under Other titles', async () => {
+  if (!(await db.get(`SELECT 1 FROM books WHERE sku = 'OTHER'`))) ok(await A.post('/api/books', { sku: 'OTHER', name: 'Other titles', price: 0 }));
+  const H = 'amazon-order-id\tpurchase-date\tlast-updated-date\torder-status\tproduct-name\tsku\tasin\tquantity\titem-price\tship-city\tship-state\tship-postal-code';
+  const L = (id, at, upd, status, name, sku, qty, price) => [id, at, upd, status, name, sku, '', qty, price, 'KOCHI', 'KERALA', '682006'].join('\t');
+  const march = [H, L('402-0000001-0000001', '2026-03-10T05:00:00+00:00', '2026-03-12T05:00:00+00:00', 'Shipped', 'Vith - Jeeshma Krishnan [ വിത്ത് ] - 3000BC SCRIPT MUSEUM', 'NML004', 1, '145.0'),
+    L('402-0000002-0000002', '2026-03-11T05:00:00+00:00', '2026-03-13T05:00:00+00:00', 'Shipped', 'Some other book', 'NML004', 1, '145.0')].join('\n');
+  const nov1 = [H, L('402-0000003-0000003', '2026-11-10T05:00:00+00:00', '2026-11-11T05:00:00+00:00', 'Shipped', 'Recent', 'NML004', 1, '145.0')].join('\n');
+  // the same order in a later report, now delivered: counted once, with the newer status
+  const nov2 = [H, L('402-0000003-0000003', '2026-11-10T05:00:00+00:00', '2026-11-14T05:00:00+00:00', 'Shipped - Delivered to Buyer', 'Recent', 'NML004', 1, '145.0')].join('\n');
+  const s = ok(await A.post('/api/imports/amazon', { files: [{ filename: 'mar.txt', text: march }, { filename: 'nov-a.txt', text: nov1 }, { filename: 'nov-b.txt', text: nov2 }] }), 200);
+  assert.equal(s.in_file, 3); assert.equal(s.added, 3); assert.equal(s.unknown.length, 0);
+  const get = async id => (await db.get(`SELECT s.status, i.title FROM sales s JOIN sale_items i ON i.sale_id = s.id WHERE s.platform_order_id = ?`, [id]));
+  const v = await get('402-0000001-0000001');
+  assert.equal(v.status, 'Delivered'); assert.equal(v.title, 'Vith – Jeeshma Krishnan');
+  assert.equal((await get('402-0000003-0000003')).status, 'Delivered');
+  assert.equal((await A.get('/api/imports/amazon')).data.history[0].file, '3 reports');
+  // a recent plain "Shipped" stays Dispatched
+  const recent = [H, L('402-0000004-0000004', '2026-11-12T05:00:00+00:00', '2026-11-13T05:00:00+00:00', 'Shipped', 'Recent 2', 'NML004', 1, '145.0')].join('\n');
+  ok(await A.post('/api/imports/amazon', { filename: 'x.txt', text: recent }), 200);
+  assert.equal((await get('402-0000004-0000004')).status, 'Dispatched');
+});

@@ -238,4 +238,4 @@ async function importWebsiteOrders(db, user, orders, { dry = false, file = '' } 
   return sum;
 }
 
-module.exports = { parseCsv, parseXlsx, readOrders, importWebsiteOrders, productKey, inr };
+module.exports = { parseCsv, parseXlsx, readOrders, importWebsiteOrders, productKey, inr, insertMany, reserve };

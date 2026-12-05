@@ -135,12 +135,12 @@ function amazon(page, d, again) {
       : `<div class="notice info">Last uploaded on ${esc(fmtDate(last.on))}${last.by ? ` by ${esc(last.by)}` : ''}. The next reminder appears 7 days after.</div>`}
     <section class="panel"><h2>Upload</h2>
       <ol>
-        <li>In Amazon Seller Central open <b>Reports → Fulfilment → All Orders</b>, choose <i>Order date: last 30 days</i> and download the report (a .txt file).</li>
-        <li>Choose the file here and press Check file. Nothing is saved yet.</li>
+        <li>In Amazon Seller Central open <b>Reports → Fulfilment → All Orders</b>, choose <i>Order date: last 30 days</i> and download the report (a .txt file). For older months, download one report per month.</li>
+        <li>Choose the file here (several at once is fine: an order in two reports is counted once) and press Check file. Nothing is saved yet.</li>
         <li>Read what will happen, then press Save. Orders already here are not added again: their status moves on.</li>
       </ol>
       <form id="az-form" novalidate>
-        <div class="field"><label for="az-file">Amazon order report (.txt)</label><input id="az-file" name="file" type="file" accept=".txt,.tsv,text/plain,text/tab-separated-values"></div>
+        <div class="field"><label for="az-file">Amazon order reports (.txt, one or more)</label><input id="az-file" name="file" type="file" multiple accept=".txt,.tsv,text/plain,text/tab-separated-values"></div>
         <div class="btn-row"><button class="btn primary" type="submit">Check file</button></div>
       </form>
       <div id="az-out" aria-live="polite"></div>
@@ -162,15 +162,16 @@ function amazon(page, d, again) {
   ev('nm:form-open');
   const fail = err => { out.innerHTML = `<div class="notice error">${esc(err.message || 'Something went wrong')}</div>`; };
   form.addEventListener('submit', async e => {
-    e.preventDefault(); const file = form.elements.file.files[0]; body = null;
-    if (!file) return fail(new Error('Choose the order report downloaded from Amazon'));
-    if (file.size > 4 * 1024 * 1024) return fail(new Error('This file is larger than 4 MB. Download a shorter period.'));
-    out.innerHTML = '<p class="muted">Checking the file…</p>';
+    e.preventDefault(); const picked = [...form.elements.file.files]; body = null;
+    if (!picked.length) return fail(new Error('Choose the order report downloaded from Amazon'));
+    if (picked.reduce((a, f) => a + f.size, 0) > 4 * 1024 * 1024) return fail(new Error('These files come to more than 4 MB. Upload fewer at a time.'));
+    const name = picked.length === 1 ? picked[0].name : `${picked.length} reports`;
+    out.innerHTML = `<p class="muted">Checking ${picked.length === 1 ? 'the file' : 'the files'}…</p>`;
     try {
-      body = { filename: file.name, text: await file.text() };
+      body = { files: await Promise.all(picked.map(async f => ({ filename: f.name, text: await f.text() }))) };
       const s = await api('POST', '/api/imports/amazon', { ...body, dry_run: true });
       const work = s.added + s.updated;
-      out.innerHTML = `<h3>${esc(file.name)}</h3>${amazonSummary(s)}<div class="btn-row"><button class="btn primary" type="button" id="az-go">${work ? `Save: add ${n(s.added)}, move on ${n(s.updated)}` : 'Save (nothing new: marks the upload as done)'}</button></div>`;
+      out.innerHTML = `<h3>${esc(name)}</h3>${amazonSummary(s)}<div class="btn-row"><button class="btn primary" type="button" id="az-go">${work ? `Save: add ${n(s.added)}, move on ${n(s.updated)}` : 'Save (nothing new: marks the upload as done)'}</button></div>`;
     } catch (err) { fail(err); }
   });
   form.elements.file.addEventListener('change', () => { out.innerHTML = ''; body = null; });

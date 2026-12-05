@@ -29,13 +29,17 @@ module.exports = (app, { db, perm }) => {
     res.json({ ...(await amazonStatus(db)), history });
   });
 
-  // body: { filename, text } — the All Orders report (.txt, tab-separated); dry_run: true only checks.
+  // body: { files: [{ filename, text }] } (or one { filename, text }) — All Orders reports (.txt, tab-separated); dry_run: true only checks.
   app.post('/api/imports/amazon', perm('webimport'), async (req, res) => {
-    const b = req.body; const file = str(b.filename, { max: 200, name: 'File name' }) || 'amazon orders';
-    if (typeof b.text !== 'string' || !b.text.trim()) throw bad('Choose the order report downloaded from Amazon Seller Central');
-    const { orders, unreadable } = A.readReport(b.text);
+    const b = req.body;
+    const list = Array.isArray(b.files) ? b.files : [{ filename: b.filename, text: b.text }];
+    if (list.length > 24) throw bad('Upload at most 24 reports at a time');
+    const texts = list.filter(f => f && typeof f.text === 'string' && f.text.trim()).map(f => ({ name: str(f.filename, { max: 200, name: 'File name' }) || 'amazon orders', text: f.text }));
+    if (!texts.length) throw bad('Choose the order report downloaded from Amazon Seller Central');
+    const file = texts.length === 1 ? texts[0].name : `${texts.length} reports`;
+    const { orders, unreadable } = A.readReports(texts);
     if (!orders.length) throw bad('No orders were found in this file');
-    if (orders.length > 3000) throw bad('This file has more than 3,000 orders. Download a shorter period.');
+    if (orders.length > 3000) throw bad('These files have more than 3,000 orders. Upload a shorter period.');
     const sum = await A.importAmazonOrders(db, req.user, orders, { dry: bool(b.dry_run), file });
     res.json({ ...sum, unreadable, status: await amazonStatus(db) });
   });
