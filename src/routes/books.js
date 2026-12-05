@@ -9,8 +9,17 @@ const COLS = `b.id, b.sku, b.name, b.category, b.kind, b.mrp, b.price, b.descrip
   CASE WHEN b.kind = 'Pack' THEN COALESCE((SELECT MIN((c.on_hand - c.reserved) / pi.qty) FROM pack_items pi JOIN books c ON c.id = pi.book_id WHERE pi.pack_id = b.id), 0)
        ELSE b.on_hand - b.reserved END AS available,
   (SELECT string_agg(c.name || CASE WHEN pi.qty > 1 THEN ' × ' || pi.qty ELSE '' END, ', ' ORDER BY c.name) FROM pack_items pi JOIN books c ON c.id = pi.book_id WHERE pi.pack_id = b.id) AS contents,
-  b.discount_group, b.name_ml, b.author, b.website_url, b.amazon_url,
+  b.discount_group, b.name_ml, b.author, b.isbn, b.website_url, b.amazon_url,
   b.active, b.created_at, b.updated_at`;
+
+/** ISBN (6 Dec 2026): 10 or 13 digits (an ISBN-10 may end in X), with or without hyphens or spaces. Kept as typed. */
+function isbnOf(v) {
+  const s = str(v, { name: 'ISBN', max: 20 }); if (!s) return null;
+  const d = s.replace(/[\s-]/g, '').toUpperCase();
+  if (!/^(\d{13}|\d{9}[\dX])$/.test(d)) throw bad('The ISBN should have 10 or 13 digits, like 978-81-985402-7-0', { field: 'ISBN' });
+  return s;
+}
+const isbnKey = v => String(v || '').replace(/[^0-9Xx]/g, '').toUpperCase();
 
 function fields(b, base = {}) {
   const out = { ...base };
@@ -24,6 +33,7 @@ function fields(b, base = {}) {
   if (b.active !== undefined) out.active = bool(b.active) ? 1 : 0;
   if (b.name_ml !== undefined || !('name_ml' in base)) out.name_ml = str(b.name_ml, { name: 'Malayalam title', max: 200 }) || null;
   if (b.author !== undefined || !('author' in base)) out.author = str(b.author, { name: 'Author', max: 200 }) || null;
+  if (b.isbn !== undefined || !('isbn' in base)) out.isbn = isbnOf(b.isbn);
   for (const [k, label] of [['website_url', 'Website link'], ['amazon_url', 'Amazon link']]) {
     if (b[k] === undefined && k in base) continue;
     const v = str(b[k], { name: label, max: 500 }) || null;
@@ -40,6 +50,8 @@ module.exports = (app, { db, perm }) => {
   async function assertUnique(f, exceptId = -1) {
     if (await db.get('SELECT 1 AS x FROM books WHERE lower(sku) = lower(?) AND id <> ?', [f.sku, exceptId])) throw conflict('Another book already uses this Book ID / SKU', { field: 'Book ID / SKU' });
     if (await db.get('SELECT 1 AS x FROM books WHERE lower(name) = lower(?) AND id <> ?', [f.name, exceptId])) throw conflict('Another book already has this name', { field: 'Book name' });
+    if (f.isbn) { const o = await db.get(`SELECT name FROM books WHERE upper(regexp_replace(isbn, '[^0-9Xx]', '', 'g')) = ? AND id <> ?`, [isbnKey(f.isbn), exceptId]);
+      if (o) throw conflict(`"${o.name}" already has this ISBN`, { field: 'ISBN' }); }
   }
 
   // Everyone signed in can read the Book Master: sales entry and dispatch both select from it.
@@ -50,7 +62,7 @@ module.exports = (app, { db, perm }) => {
     if (req.query.low === '1') where.push("b.active = 1 AND b.kind = 'Book' AND NOT b.no_stock AND (b.on_hand - b.reserved) <= b.min_stock");
     if (req.query.kind === 'Book' || req.query.kind === 'Pack') { where.push('b.kind = @kind'); p.kind = req.query.kind; }
     if (req.query.category) { where.push('b.category = @category'); p.category = String(req.query.category); }
-    if (req.query.q) { where.push("(b.name ILIKE @q OR b.sku ILIKE @q OR b.category ILIKE @q OR b.name_ml ILIKE @q OR b.author ILIKE @q)"); p.q = '%' + String(req.query.q).replace(/[%_\\]/g, '\\$&') + '%'; }
+    if (req.query.q) { where.push("(b.name ILIKE @q OR b.sku ILIKE @q OR b.category ILIKE @q OR b.name_ml ILIKE @q OR b.author ILIKE @q OR b.isbn ILIKE @q OR regexp_replace(b.isbn, '[^0-9Xx]', '', 'g') ILIKE @q)"); p.q = '%' + String(req.query.q).replace(/[%_\\]/g, '\\$&') + '%'; }
     res.json(await withPrices(await db.all(`SELECT ${COLS} FROM books b ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY b.active DESC, b.kind DESC, b.category NULLS LAST, b.name`, p)));
   });
 
@@ -80,9 +92,9 @@ module.exports = (app, { db, perm }) => {
     const opening = kind === 'Pack' ? 0 : int(req.body.opening_stock, { min: 0, max: 1000000, name: 'Opening stock' }) ?? 0;
     await assertUnique(f);
     const id = await db.tx(async t => {
-      const r = await t.get(`INSERT INTO books (sku, name, category, kind, mrp, price, description, min_stock, active, discount_group, name_ml, author, website_url, amazon_url)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
-        [f.sku, f.name, f.category, kind, f.mrp, f.price, f.description, kind === 'Pack' ? 0 : f.min_stock, f.active ?? 1, f.discount_group || null, f.name_ml, f.author, f.website_url, f.amazon_url]);
+      const r = await t.get(`INSERT INTO books (sku, name, category, kind, mrp, price, description, min_stock, active, discount_group, name_ml, author, website_url, amazon_url, isbn)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+        [f.sku, f.name, f.category, kind, f.mrp, f.price, f.description, kind === 'Pack' ? 0 : f.min_stock, f.active ?? 1, f.discount_group || null, f.name_ml, f.author, f.website_url, f.amazon_url, f.isbn]);
       for (const it of items) await t.run('INSERT INTO pack_items (pack_id, book_id, qty) VALUES (?,?,?)', [r.id, it.book_id, it.qty]);
       // SKU OTHER is the "Other titles" entry: any book typed in by name, not counted in stock.
       if (kind === 'Book' && String(f.sku).toUpperCase() === 'OTHER') await t.run('UPDATE books SET no_stock = true WHERE id = ?', [r.id]);
@@ -95,7 +107,7 @@ module.exports = (app, { db, perm }) => {
 
   // Stock figures are never edited here; they change only through stock movements.
   app.patch('/api/books/:id', perm('books'), async (req, res) => {
-    const before = await db.get('SELECT id, sku, name, category, kind, mrp, price, description, min_stock, active, discount_group, name_ml, author, website_url, amazon_url FROM books WHERE id = ?', [idParam(req.params.id)]);
+    const before = await db.get('SELECT id, sku, name, category, kind, mrp, price, description, min_stock, active, discount_group, name_ml, author, isbn, website_url, amazon_url FROM books WHERE id = ?', [idParam(req.params.id)]);
     if (!before) throw notFound('Book');
     const next = fields(req.body, before);
     await assertUnique(next, before.id);
@@ -103,9 +115,9 @@ module.exports = (app, { db, perm }) => {
     const newItems = before.kind === 'Pack' && req.body.items !== undefined ? await packItems(req.body.items) : null;
     await db.tx(async t => {
       await t.run(`UPDATE books SET sku = ?, name = ?, category = ?, mrp = ?, price = ?, description = ?, min_stock = ?, active = ?, discount_group = ?,
-          name_ml = ?, author = ?, website_url = ?, amazon_url = ?, updated_at = now_iso() WHERE id = ?`,
+          name_ml = ?, author = ?, isbn = ?, website_url = ?, amazon_url = ?, updated_at = now_iso() WHERE id = ?`,
         [next.sku, next.name, next.category, next.mrp, next.price, next.description, next.kind === 'Pack' ? 0 : next.min_stock, next.active, next.discount_group || null,
-          next.name_ml, next.author, next.website_url, next.amazon_url, before.id]);
+          next.name_ml, next.author, next.isbn, next.website_url, next.amazon_url, before.id]);
       // The books inside a set can be changed only while no sale uses it, so open orders always release the right stock.
       if (newItems) {
         const items = newItems;

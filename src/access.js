@@ -22,7 +22,7 @@ const AREAS = [
   { key: 'dispatch', name: 'Dispatch', note: 'order status (packing → delivered), returns, daily dispatch report' },
   { key: 'delivery', name: 'Delivery check', note: 'call customers after dispatch: did the books arrive, are they happy' },
   { key: 'customers', name: 'Customers', note: 'list, edit, Update needed' },
-  { key: 'webimport', name: 'Website orders', note: 'monthly website file upload' },
+  { key: 'webimport', name: 'Online uploads', note: 'website (monthly) and Amazon (weekly) order files' },
   { key: 'calls', name: 'Calls', note: 'calls, follow-ups, tele-sales report' },
   { key: 'books', name: 'Book Master', note: 'books, sets, prices, discount groups' },
   { key: 'stock', name: 'Stock', note: 'stock movements' },

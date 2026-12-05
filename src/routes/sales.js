@@ -62,6 +62,13 @@ module.exports = (app, { db, perm, access }) => {
       FROM sale_return_items ri JOIN sale_items i ON i.id = ri.item_id JOIN books b ON b.id = i.book_id WHERE ri.return_id = ? ORDER BY i.id`, [r.id]);
     sale.refunds = await db.all(`SELECT f.id, f.return_id, f.amount, f.method, f.refunded_on, f.reference, f.note, f.created_at, u.name AS user_name
       FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.sale_id = ? ORDER BY f.refunded_on, f.id`, [id]);
+    // Amazon (6 Dec 2026): what we get after Amazon's fee, from the Amazon fee on the Profit page.
+    if (sale.platform === 'Amazon') {
+      const f = await db.get(`SELECT COALESCE(SUM(i.qty * COALESCE(c.amazon_fee, 0)), 0) AS fee, bool_or(c.amazon_fee IS NULL OR c.amazon_fee = 0) AS missing
+        FROM sale_items i LEFT JOIN book_costs c ON c.book_id = i.book_id WHERE i.sale_id = ?`, [id]);
+      const fee = Number(f.fee) || 0;
+      sale.amazon = { fee, we_get: sale.total_amount - sale.returned_amount - (sale.returned_amount >= sale.total_amount ? 0 : fee), fee_missing: !!f.missing };
+    }
     for (const it of sale.items) it.returned = sale.returns.reduce((a, r) => a + r.items.filter(x => x.item_id === it.id).reduce((q, x) => q + x.qty, 0), 0);
     return sale;
   }

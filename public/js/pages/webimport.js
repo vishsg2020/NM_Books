@@ -1,5 +1,5 @@
-// Website orders: once a month, upload the order export downloaded from the website. Duplicates are ignored.
-import { api, get, esc, html, raw, inr, fmtDate, fmtStamp, table, toast, parseHash, canEdit } from '../core.js';
+// Online uploads: the website's order export once a month, and Amazon's order report once a week (6 Dec 2026).
+import { api, get, esc, html, raw, inr, fmtDate, fmtStamp, table, toast, canEdit, setQuery } from '../core.js';
 
 const n = v => Number(v || 0).toLocaleString('en-IN');
 async function fileBody(file) {
@@ -29,9 +29,22 @@ function summary(s) {
   ${Object.keys(s.by_product).length ? `<p class="muted small">Copies: ${esc(Object.entries(s.by_product).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', '))}.</p>` : ''}`;
 }
 
-export async function render(page) {
-  const d = await get('/api/imports/website');
-  page.innerHTML = html`<div class="page-head"><div><h1>Website orders</h1><div class="sub">Once a month, upload the order file from the website. Orders already in the app are ignored.</div></div></div>
+const TABS = [['website', 'Website'], ['amazon', 'Amazon']];
+export async function render(page, { query = {} } = {}) {
+  const tab = query.tab === 'amazon' ? 'amazon' : 'website';
+  const [w, a] = await Promise.all([get('/api/imports/website'), get('/api/imports/amazon')]);
+  const due = { website: w.due, amazon: a.due };
+  page.innerHTML = `<div class="page-head"><div><h1>Online uploads</h1><div class="sub">Orders from the website and from Amazon come in by uploading their order files here.</div></div></div>
+    <div class="chips" role="tablist" aria-label="Upload">${TABS.map(([k, l]) => `<button class="chip${k === tab ? ' on' : ''}" type="button" role="tab" aria-selected="${k === tab}" data-tab="${k}">${l}${due[k] ? ' <b>due</b>' : ''}</button>`).join('')}</div>
+    <div id="up-body"></div>`;
+  page.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { setQuery({ tab: b.dataset.tab === 'website' ? '' : b.dataset.tab }); render(page, { query: { tab: b.dataset.tab } }); }));
+  const body = page.querySelector('#up-body');
+  if (tab === 'amazon') return amazon(body, a, () => render(page, { query: { tab } }));
+  return website(body, w, () => render(page, { query: { tab } }));
+}
+
+async function website(page, d, again) {
+  page.innerHTML = html`<p class="muted">Once a month, upload the order file from the website. Orders already in the app are ignored.</p>
     ${raw(d.due ? `<div class="notice warn"><strong>Upload due.</strong> The website orders for ${esc(d.month)} have not been uploaded yet.</div>`
       : `<div class="notice info">Done for this month: uploaded on ${esc(fmtDate(d.last.on))}${d.last.by ? ` by ${esc(d.last.by)}` : ''}. The next reminder appears on the 1st.</div>`)}
     <section class="panel"><h2>Upload</h2>
@@ -80,8 +93,96 @@ export async function render(page) {
       const s = await api('POST', '/api/imports/website', body);
       ev('nm:form-saved');
       toast(s.imported ? `${n(s.imported)} website order${s.imported === 1 ? '' : 's'} added` : 'No new orders; this month is marked as done');
-      await render(page, { query: parseHash().query });
-      page.querySelector('#wi-out').innerHTML = `<div class="notice info">Saved.</div>${summary(s)}${s.imported ? `<p><a href="#/sales?channel=Online">See the Online sales</a></p>` : ''}`;
+      await again();
+      document.querySelector('#wi-out').innerHTML = `<div class="notice info">Saved.</div>${summary(s)}${s.imported ? `<p><a href="#/sales?channel=Online">See the Online sales</a></p>` : ''}`;
+    } catch (err) { b.disabled = false; ev('nm:form-error', { field: 'file' }); fail(err); }
+  });
+}
+
+// ── Amazon (6 Dec 2026) ──────────────────────────────────────────────────────
+const ACTION = { add: 'Add', update: 'Update', same: 'No change', skip: 'Left out', leave: 'Already in the app' };
+function amazonSummary(s) {
+  const row = (l, v, note = '') => `<dt>${esc(l)}</dt><dd>${esc(v)}${note ? ` <span class="muted small">${esc(note)}</span>` : ''}</dd>`;
+  const order = { add: 0, update: 1, skip: 2, leave: 3, same: 4 };
+  const rows = [...s.rows].sort((a, b) => order[a.action] - order[b.action] || (a.date < b.date ? 1 : -1));
+  return `<dl class="totals">
+    ${row('Orders in the file', n(s.in_file))}
+    ${row(s.saved ? 'Orders added' : 'New orders to add', n(s.added), s.added ? `${inr(s.amount)} · we get ≈ ${inr(s.we_get)}${s.first_date ? ` · ${fmtDate(s.first_date)} to ${fmtDate(s.last_date)}` : ''}` : '')}
+    ${row(s.saved ? 'Orders moved on' : 'Orders already here that move on', n(s.updated))}
+    ${s.unchanged ? row('Already here, no change', n(s.unchanged)) : ''}
+    ${row('Cancelled on Amazon, left out', n(s.cancelled_skipped))}
+    ${s.to_pack ? row('Waiting to be packed', n(s.to_pack), 'they show in Dispatch → To pack') : ''}
+    ${s.already_typed ? row('Already in the app from the old order sheet', n(s.already_typed)) : ''}
+  </dl>
+  <p class="muted small">Orders placed from ${esc(fmtDate(s.stock_from))} take their books off stock when Amazon picks them up; earlier ones are kept as history. A return that reaches us from ${esc(fmtDate(s.stock_from))} puts the books back.</p>
+  ${s.unknown.length ? `<div class="notice warn">Not in the Book Master, saved under "Other titles": ${esc(s.unknown.join('; '))}. Add the book (or its ISBN) and the next upload will match it.</div>` : ''}
+  ${s.no_stock.length ? `<div class="notice warn">Not enough stock, so kept as history without changing stock: ${esc(s.no_stock.join('; '))}. Put the shelf right with a stock count.</div>` : ''}
+  ${s.fees_missing.length ? `<p class="muted small">No Amazon fee is set on the Profit page for ${esc(s.fees_missing.join(', '))}, so "we get" counts no fee for ${s.fees_missing.length === 1 ? 'it' : 'them'}.</p>` : ''}
+  ${s.unreadable.length ? `<div class="notice warn">Could not be read and left out: ${esc(s.unreadable.join(', '))}</div>` : ''}
+  <details${s.rows.length <= 12 ? ' open' : ''}><summary>Order by order (${n(s.rows.length)})</summary>
+  ${table([
+    { label: 'Amazon order', cls: 'col-sale', cell: r => `${esc(r.order)}<span class="sub">${esc(fmtDate(r.date))}${r.sale_no ? ' · ' + esc(r.sale_no) : ''}</span>` },
+    { label: 'Books', cls: 'col-books', cell: r => `${esc(r.books || '—')}<span class="sub">${esc(r.place)}</span>` },
+    { label: 'Price', cls: 'num', cell: r => (r.amount ? `${esc(inr(r.amount))}<span class="sub">we get ≈ ${esc(inr(r.we_get))}</span>` : '—') },
+    { label: 'Amazon status', cell: r => esc(r.amazon_status) },
+    { label: 'What happens', cell: r => `<b>${esc(ACTION[r.action])}</b><span class="sub">${esc(r.note || '')}</span>` },
+  ], rows)}</details>`;
+}
+
+function amazon(page, d, again) {
+  const last = d.last;
+  page.innerHTML = `${d.due ? `<div class="notice warn"><strong>Upload due.</strong> ${last ? `The last Amazon upload was on ${esc(fmtDate(last.on))}.` : 'No Amazon orders have been uploaded yet.'} Upload once a week so new orders reach To pack.</div>`
+      : `<div class="notice info">Last uploaded on ${esc(fmtDate(last.on))}${last.by ? ` by ${esc(last.by)}` : ''}. The next reminder appears 7 days after.</div>`}
+    <section class="panel"><h2>Upload</h2>
+      <ol>
+        <li>In Amazon Seller Central open <b>Reports → Fulfilment → All Orders</b>, choose <i>Order date: last 30 days</i> and download the report (a .txt file).</li>
+        <li>Choose the file here and press Check file. Nothing is saved yet.</li>
+        <li>Read what will happen, then press Save. Orders already here are not added again: their status moves on.</li>
+      </ol>
+      <form id="az-form" novalidate>
+        <div class="field"><label for="az-file">Amazon order report (.txt)</label><input id="az-file" name="file" type="file" accept=".txt,.tsv,text/plain,text/tab-separated-values"></div>
+        <div class="btn-row"><button class="btn primary" type="submit">Check file</button></div>
+      </form>
+      <div id="az-out" aria-live="polite"></div>
+    </section>
+    <section class="panel"><h2>Earlier uploads</h2>
+      ${table([
+        { label: 'When', cell: r => esc(fmtStamp(r.at)) },
+        { label: 'By', cell: r => esc(r.by || '—') },
+        { label: 'File', cell: r => esc(r.file || '—') },
+        { label: 'Orders in file', cls: 'num', cell: r => (r.in_file === null ? '—' : n(r.in_file)) },
+        { label: 'Added', cls: 'num', cell: r => n(r.added) },
+        { label: 'Moved on', cls: 'num', cell: r => n(r.updated) },
+        { label: 'Amount', cls: 'num', cell: r => `${inr(r.amount)}<span class="sub">we get ≈ ${inr(r.we_get)}</span>` },
+      ], d.history, { empty: 'No Amazon uploads yet' })}</section>
+    <p class="muted small">Amazon orders are saved as Online / Amazon sales for "Amazon buyer" with the city and PIN (Amazon does not share the buyer's name or phone), paid by Amazon at the report's price. "We get" takes off the Amazon fee set for each book or set on the Profit page.</p>`;
+  if (!canEdit('webimport')) { page.querySelector('#az-form')?.closest('.panel')?.remove(); return; }
+  const form = page.querySelector('#az-form'); const out = page.querySelector('#az-out'); let body = null;
+  const ev = (name, more) => window.dispatchEvent(new CustomEvent(name, { detail: { id: 'az-form', el: form, ...more } }));
+  ev('nm:form-open');
+  const fail = err => { out.innerHTML = `<div class="notice error">${esc(err.message || 'Something went wrong')}</div>`; };
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); const file = form.elements.file.files[0]; body = null;
+    if (!file) return fail(new Error('Choose the order report downloaded from Amazon'));
+    if (file.size > 4 * 1024 * 1024) return fail(new Error('This file is larger than 4 MB. Download a shorter period.'));
+    out.innerHTML = '<p class="muted">Checking the file…</p>';
+    try {
+      body = { filename: file.name, text: await file.text() };
+      const s = await api('POST', '/api/imports/amazon', { ...body, dry_run: true });
+      const work = s.added + s.updated;
+      out.innerHTML = `<h3>${esc(file.name)}</h3>${amazonSummary(s)}<div class="btn-row"><button class="btn primary" type="button" id="az-go">${work ? `Save: add ${n(s.added)}, move on ${n(s.updated)}` : 'Save (nothing new: marks the upload as done)'}</button></div>`;
+    } catch (err) { fail(err); }
+  });
+  form.elements.file.addEventListener('change', () => { out.innerHTML = ''; body = null; });
+  out.addEventListener('click', async e => {
+    const b = e.target.closest('#az-go'); if (!b || !body) return;
+    b.disabled = true;
+    try {
+      const s = await api('POST', '/api/imports/amazon', body);
+      ev('nm:form-saved');
+      toast(`${n(s.added)} Amazon order${s.added === 1 ? '' : 's'} added, ${n(s.updated)} moved on`);
+      await again();
+      document.querySelector('#az-out').innerHTML = `<div class="notice info">Saved.</div>${amazonSummary(s)}<p><a href="#/sales?channel=Online">See the Online sales</a>${s.to_pack ? ' · <a href="#/packing">To pack</a>' : ''}</p>`;
     } catch (err) { b.disabled = false; ev('nm:form-error', { field: 'file' }); fail(err); }
   });
 }

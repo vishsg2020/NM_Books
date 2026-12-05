@@ -12,7 +12,7 @@ const KINDS = ['page', 'load', 'task_done', 'task_left', 'task_wait', 'field_err
 /** Pages: key → [label, access area]. null area = every signed-in person; 'admin' = Admin only. */
 const FEATURES = {
   dashboard: ['Dashboard', 'dashboard'], sales: ['Sales', 'sales'], customers: ['Customers', 'customers'], customer: ['Customer page', 'customers'],
-  followups: ['Follow-up lists', 'customers'], prices: ['Prices & links', 'prices'], webimport: ['Website orders', 'webimport'],
+  followups: ['Follow-up lists', 'customers'], prices: ['Prices & links', 'prices'], webimport: ['Online uploads', 'webimport'],
   delivery: ['Delivery check', 'delivery'], packing: ['To pack', 'dispatch'], cod: ['COD to collect', 'dispatch'], dispatch: ['Dispatch report', 'dispatch'], calls: ['Calls', 'calls'], callreport: ['Tele-sales report', 'calls'],
   insights: ['Insights', 'insights'], targets: ['Targets & bonus', 'targets'], books: ['Book Master', 'books'], inventory: ['Stock movements', 'stock'],
   stockcount: ['Stock count', 'stockcount'], profit: ['Costs & profit', 'profit'], usage: ['Feature use', 'usage'], settings: ['Settings', 'admin'], account: ['My account', null],
@@ -21,7 +21,7 @@ const FEATURES = {
 const TASKS = {
   's-form': 'Record a sale', 'pay-form': 'Record a payment', 'r-form': 'Record a return', 'rf-form': 'Refund', 'call-form': 'Log a call',
   'dc-form': 'Delivery check result', 'sc-line': 'Stock count entry', 'rv-form': 'Add a review', 'wi-form': 'Website order upload',
-  'c-form': 'Edit customer', 'fl-form': 'Save as a follow-up list', 'aw-form': 'Give an award', 'cod-form': 'Mark COD received',
+  'c-form': 'Edit customer', 'fl-form': 'Save as a follow-up list', 'aw-form': 'Give an award', 'cod-form': 'Mark COD received', 'az-form': 'Amazon upload',
 };
 // Plural, for sentences ("Managers spend…").
 const ROLE_MANY = { admin: 'The Admin', manager: 'Managers', telesales: 'Tele-sales', online: 'The Online team', onsite: 'The Onsite team', dispatch: 'Dispatch', viewer: 'Report Viewers' };

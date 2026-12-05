@@ -111,7 +111,9 @@ export async function openSale(id, after = () => {}, opts = {}) {
         ${fact('Contact number', esc(s.customer_phone))}
         ${fact(s.channel === 'Onsite' ? 'Address' : 'Delivery address', esc(s.address))}
         ${fact('Order ID', esc(s.platform_order_id))}
-        ${fact('Order sheet ID', s.import_ref ? `${esc(s.import_ref)} <span class="muted">imported history</span>` : '')}
+        ${fact(`${s.platform || 'Platform'} status`, esc(s.platform_status))}
+        ${s.amazon ? fact('We get', `≈ ${esc(inr(s.amazon.we_get))} <span class="muted">after the Amazon fee of ${esc(inr(s.amazon.fee))}${s.amazon.fee_missing ? ' (no Amazon fee set for some books on the Profit page)' : ''}</span>`) : ''}
+        ${fact(s.import_ref && s.import_ref.startsWith('AMZ-') ? 'Upload' : 'Order sheet ID', s.import_ref ? (s.import_ref.startsWith('AMZ-') ? '<span class="muted">Amazon upload, kept as history: stock not changed</span>' : `${esc(s.import_ref)} <span class="muted">imported history</span>`) : '')}
         ${fact('Location', s.location_name ? `${esc(s.location_name)} <span class="muted">${esc(s.location_type)}</span>` : '')}
         ${fact('Contact person', esc(s.contact_person))}
         ${fact('Next visit', s.next_visit_date ? esc(fmtDate(s.next_visit_date)) : '')}

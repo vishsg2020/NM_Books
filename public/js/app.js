@@ -21,7 +21,7 @@ import * as usagePage from './pages/usage.js';
 import { createTracker } from './usage.js';
 
 // Feature use: counts per role and phone/computer, never per person (see public/js/usage.js).
-const tracker = createTracker({ url: '/api/usage', tasks: ['s-form', 'pay-form', 'r-form', 'rf-form', 'call-form', 'dc-form', 'sc-line', 'rv-form', 'wi-form', 'c-form', 'fl-form', 'aw-form', 'cod-form'] });
+const tracker = createTracker({ url: '/api/usage', tasks: ['s-form', 'pay-form', 'r-form', 'rf-form', 'call-form', 'dc-form', 'sc-line', 'rv-form', 'wi-form', 'c-form', 'fl-form', 'aw-form', 'cod-form', 'az-form'] });
 
 const app = document.getElementById('app');
 // Each menu item shows when the role can view one of its areas (Settings → Roles & access). Settings is Admin only.
@@ -33,7 +33,7 @@ const NAV = [
     { path: 'customers', label: 'Customers', area: 'customers' },
     { path: 'followups', label: 'Follow-up lists', area: 'customers' },
     { path: 'prices', label: 'Prices & links', area: 'prices' },
-    { path: 'webimport', label: 'Website orders', area: 'webimport' },
+    { path: 'webimport', label: 'Online uploads', area: 'webimport' },
   ] },
   { group: 'Dispatch', items: [
     { path: 'packing', label: 'To pack', area: 'dispatch' },

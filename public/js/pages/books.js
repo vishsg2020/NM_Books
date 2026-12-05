@@ -11,7 +11,7 @@ export async function render(page) {
   page.innerHTML = html`<div class="page-head"><div><h1>Book Master</h1><div class="sub">Books, and the bundles made from them, as on the website. Available = in store − reserved for orders.</div></div>
     ${raw(admin ? '<div class="actions"><button class="btn primary" type="button" id="add-b">Add book</button></div>' : '')}</div>
     <form class="filters" id="b-filters">
-      <div class="field grow"><label for="bf-q">Search</label><input id="bf-q" name="q" type="search" placeholder="Name, Malayalam title, author or SKU" value="${query.q}"></div>
+      <div class="field grow"><label for="bf-q">Search</label><input id="bf-q" name="q" type="search" placeholder="Name, Malayalam title, author, SKU or ISBN" value="${query.q}"></div>
       <div class="field"><label for="bf-c">Category / Series</label><select id="bf-c" name="category">${raw(options(cats, query.category, 'All'))}</select></div>
       <div class="field"><label for="bf-a">Status</label><select id="bf-a" name="active">${raw(options([['1', 'Active'], ['0', 'Inactive']], query.active, 'All'))}</select></div>
       <div class="field"><label for="bf-l">Stock</label><select id="bf-l" name="low">${raw(options([['1', 'At or below minimum']], query.low, 'All'))}</select></div>
@@ -32,7 +32,7 @@ export async function render(page) {
     page.querySelector('#b-count').textContent = `${books.length} book${books.length === 1 ? '' : 's'} and ${packs.length} bundle${packs.length === 1 ? '' : 's'} · ${rows.reduce((t, b) => t + b.on_hand, 0)} copies in store`;
     const any = Object.keys(parseHash().query).length;
     list.innerHTML = `<h2>Books</h2>` + table([
-      { label: 'Book', cell: b => `<b>${esc(b.name)}</b>${ml(b)}<span class="sub">${[b.author, b.category].filter(Boolean).map(esc).join(' · ')}</span>${linksOf(b) ? `<span class="sub">${linksOf(b)}</span>` : ''}` },
+      { label: 'Book', cell: b => `<b>${esc(b.name)}</b>${ml(b)}<span class="sub">${[b.author, b.category, b.isbn ? 'ISBN ' + b.isbn : ''].filter(Boolean).map(esc).join(' · ')}</span>${linksOf(b) ? `<span class="sub">${linksOf(b)}</span>` : ''}` },
       { label: 'SKU', cell: b => esc(b.sku) },
       { label: 'Price', cls: 'num', cell: b => `${esc(inr(b.price))}${b.mrp && b.mrp !== b.price ? `<span class="sub">MRP ${esc(inr(b.mrp))}</span>` : ''}` },
       { label: 'In store', cls: 'num', cell: b => String(b.on_hand) },
@@ -76,6 +76,7 @@ function bookForm(b, after, singles) {
         <div class="field"><label for="b-ml">Malayalam title</label><input id="b-ml" name="name_ml" lang="ml" maxlength="200" value="${b?.name_ml}"></div>
         <div class="field"><label for="b-au">Author</label><input id="b-au" name="author" maxlength="200" value="${b?.author}"></div>
       </div>
+      <div class="field"><label for="b-isbn">ISBN</label><input id="b-isbn" name="isbn" maxlength="20" inputmode="numeric" placeholder="978-81-…" value="${b?.isbn}"></div>
       <div class="grid2">
         <div class="field"><label for="b-wu">Website link</label><input id="b-wu" name="website_url" type="url" maxlength="500" placeholder="https://www.nallamalayalam.in/books/…" value="${b?.website_url}"></div>
         <div class="field"><label for="b-au2">Amazon link</label><input id="b-au2" name="amazon_url" type="url" maxlength="500" placeholder="https://www.amazon.in/…" value="${b?.amazon_url}"></div>

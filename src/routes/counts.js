@@ -44,7 +44,7 @@ module.exports = (app, { db, access }) => {
           AND d.day < ?`, [addDays(day, -require('./dispatch-work').COD_DAYS)])).n);
     }
     // Website orders: the monthly upload is due.
-    if (can('webimport', 'edit') && (await require('./imports').uploadStatus(db)).due) put('webimport', 1);
+    if (can('webimport', 'edit')) { const I = require('./imports'); put('webimport', ((await I.uploadStatus(db)).due ? 1 : 0) + ((await I.amazonStatus(db)).due ? 1 : 0)); } // website monthly, Amazon weekly
     res.set('Cache-Control', 'no-store');
     res.json(out);
   });

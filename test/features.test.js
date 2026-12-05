@@ -1296,3 +1296,83 @@ test('3 Dec 2026: To pack, COD to collect (tick several, mark received) and the 
   assert.ok(l.late); assert.ok(l.days > 4);
   assert.ok(ok(await D.get('/api/menu-counts'), 200).cod >= 1);
 });
+
+test('6 Dec 2026: ISBN in the Book Master; the Amazon order upload (preview, add, stock from 1 Dec, re-upload moves orders on)', async () => {
+  // ISBN: saved as typed, unique on its digits, searchable
+  if (!(await db.get(`SELECT 1 FROM books WHERE sku = 'OTHER'`))) ok(await A.post('/api/books', { sku: 'OTHER', name: 'Other titles', price: 0 }));
+  const p2 = ok(await A.post('/api/books', { sku: 'NMP2OCT2026', name: 'NM Part 2 (test)', price: 260, opening_stock: 50, isbn: '978-81-686875-1-6' }));
+  assert.equal(p2.isbn, '978-81-686875-1-6');
+  assert.equal((await A.post('/api/books', { sku: 'X-ISBN', name: 'Same ISBN', price: 10, isbn: '9788168687516' })).status, 409);
+  assert.equal((await A.post('/api/books', { sku: 'X-ISBN', name: 'Bad ISBN', price: 10, isbn: '12345' })).status, 400);
+  assert.ok(ok(await A.get('/api/books?q=9788168687516'), 200).some(b => b.id === p2.id));
+  const kvs = ok(await A.post('/api/books', { sku: 'KVS1BUNDLEOCT2026', name: 'KVS 1 set (test)', kind: 'Pack', price: 360, items: [{ book_id: maam.id, qty: 1 }, { book_id: p2.id, qty: 1 }] }));
+  const byIsbn = ok(await A.post('/api/books', { sku: 'ISBN-ONLY', name: 'Matched by ISBN', price: 150, opening_stock: 5, isbn: '978-81-945909-7-2' }));
+  const looni = ok(await A.post('/api/books', { sku: 'LOONIDEC2026', name: 'Looni Enna Poochadaivam', category: 'Novels', price: 135, isbn: '978-81-686875-6-1' }));
+  const stock = async id => (await db.get('SELECT on_hand, reserved FROM books WHERE id = ?', [id]));
+  const m0 = await stock(maam.id), p0 = await stock(p2.id);
+
+  const H = 'amazon-order-id\tmerchant-order-id\tpurchase-date\tlast-updated-date\torder-status\tfulfillment-channel\tsales-channel\torder-channel\turl\tship-service-level\tproduct-name\tsku\tasin\titem-status\tquantity\tcurrency\titem-price\titem-tax\tshipping-price\tshipping-tax\tgift-wrap-price\tgift-wrap-tax\titem-promotion-discount\tship-promotion-discount\tship-city\tship-state\tship-postal-code\tship-country\tpromotion-ids\tis-business-order\tpurchase-order-number\tprice-designation\tis-iba\torder-item-id\tis-prime';
+  const L = (id, at, upd, status, name, sku, asin, qty, price, city = 'KOCHI') => [id, '', at, upd, status, 'Merchant', 'Amazon.in', '', '', 'Standard', name, sku, asin, '', qty, 'INR', price, '', '', '', '', '', '', '', city, 'KERALA', '682006', 'IN', '', 'false', '', '', 'false', '1', 'true'].join('\t');
+  const file1 = [H,
+    L('171-0000001-0000001', '2026-12-05T07:12:00+00:00', '2026-12-05T09:06:31+00:00', 'Pending - Waiting for Pick Up', 'Nalla Malayalam Kuttivayana Series 1', 'NML105', 'B0FDGJN6RK', 1, '360.0'),
+    L('171-0000002-0000002', '2026-12-04T14:00:20+00:00', '2026-12-05T07:29:45+00:00', 'Shipped - Picked Up', 'Nalla Malayalam - Part 2', 'NML1003', '8194590973', 2, '520.0'),
+    L('171-0000003-0000003', '2026-11-20T10:00:00+00:00', '2026-11-25T10:00:00+00:00', 'Shipped - Delivered to Buyer', 'Kuttivayana Series 1', 'NML105', 'B0FDGJN6RK', 1, '360.0'),
+    L('171-0000004-0000004', '2026-11-22T10:00:00+00:00', '2026-12-04T08:11:34+00:00', 'Shipped - Returned to Seller', 'Looni Enna Poochadaivam', 'DE-T8SI-VQHJ', '8168687566', 2, '270.0'),
+    L('171-0000005-0000005', '2026-11-28T04:17:01+00:00', '2026-11-30T18:59:04+00:00', 'Cancelled', 'Series 3', 'KS-MFKU-DFTC', '816868754X', 0, ''),
+    L('171-0000006-0000006', '2026-12-03T05:00:00+00:00', '2026-12-03T06:00:00+00:00', 'Pending - Waiting for Pick Up', 'Some book', 'NEW-SKU', '8194590973', 1, '150.0'),
+    L('171-0000006-0000006', '2026-12-03T05:00:00+00:00', '2026-12-03T06:00:00+00:00', 'Pending - Waiting for Pick Up', 'A book we do not know', 'MYSTERY', 'B000000000', 1, '99.0'),
+  ].join('\n');
+  // only Admin, Manager (Online uploads area)
+  assert.equal((await T.post('/api/imports/amazon', { filename: 'a.txt', text: file1, dry_run: true })).status, 403);
+  assert.equal((await A.post('/api/imports/amazon', { filename: 'a.txt', text: 'hello\tworld\n1\t2' })).status, 400);
+  // preview: nothing saved
+  const pre = ok(await M.post('/api/imports/amazon', { filename: 'a.txt', text: file1, dry_run: true }), 200);
+  assert.equal(pre.in_file, 6); assert.equal(pre.added, 5); assert.equal(pre.cancelled_skipped, 1); assert.equal(pre.to_pack, 2);
+  assert.equal(pre.amount, 360 + 520 + 360 + 270 + 249); assert.equal(pre.unknown.length, 1); assert.match(pre.unknown[0], /MYSTERY/);
+  assert.equal(pre.rows.length, 6); assert.ok(pre.rows.find(r => r.order === '171-0000003-0000003').note.includes('history'));
+  assert.equal((await db.get(`SELECT COUNT(*)::int AS n FROM sales WHERE platform_order_id LIKE '171-000000%'`)).n, 0);
+  // save
+  const s1 = ok(await M.post('/api/imports/amazon', { filename: 'a.txt', text: file1 }), 200);
+  assert.equal(s1.added, 5); assert.equal(s1.saved, true);
+  const sale = async id => M.get(`/api/sales/${(await db.get(`SELECT id FROM sales WHERE platform_order_id = ?`, [id])).id}`).then(r => r.data);
+  const o1 = await sale('171-0000001-0000001');
+  assert.equal(o1.status, 'Confirmed'); assert.equal(o1.customer_name, 'Amazon buyer'); assert.equal(o1.payment_status, 'Paid'); assert.equal(o1.payment_method, 'Amazon');
+  assert.equal(o1.items[0].book_id, kvs.id); assert.equal(o1.platform_status, 'Pending - Waiting for Pick Up'); assert.ok(!o1.imported);
+  const o2 = await sale('171-0000002-0000002');
+  assert.equal(o2.status, 'Dispatched'); assert.equal(o2.items[0].book_id, p2.id); assert.equal(o2.items[0].qty, 2); assert.equal(o2.items[0].unit_price, 260);
+  const o3 = await sale('171-0000003-0000003'); assert.equal(o3.status, 'Delivered'); assert.ok(o3.imported); // November: history
+  const o4 = await sale('171-0000004-0000004'); assert.equal(o4.returned_amount, 270); assert.equal(o4.balance, 0); assert.equal(o4.returns.length, 1);
+  const o6 = await sale('171-0000006-0000006');
+  assert.deepEqual(o6.items.map(i => i.book_id).sort(), [byIsbn.id, (await db.get(`SELECT id FROM books WHERE sku = 'OTHER'`)).id].sort());
+  // stock: the December pickup left (2 × Part 2), the waiting set is reserved (Maambazham + Part 2), November is untouched,
+  // the Looni return of 4 Dec came back
+  const m1 = await stock(maam.id), p1 = await stock(p2.id);
+  assert.equal(m1.on_hand, m0.on_hand); assert.equal(m1.reserved, m0.reserved + 1);
+  assert.equal(p1.on_hand, p0.on_hand - 2); assert.equal(p1.reserved, p0.reserved + 1);
+  assert.equal((await stock(looni.id)).on_hand, 2);
+  // To pack shows the waiting Amazon orders
+  assert.ok(ok(await D.get('/api/to-pack'), 200).rows.some(r => r.id === o1.id && r.platform === 'Amazon'));
+  // re-upload: the same file changes nothing
+  const again = ok(await M.post('/api/imports/amazon', { filename: 'a.txt', text: file1 }), 200);
+  assert.equal(again.added, 0); assert.equal(again.updated, 0); assert.equal(again.unchanged, 5);
+  // a week later: 1 picked up, 2 delivered, 6 cancelled
+  const file2 = [H,
+    L('171-0000001-0000001', '2026-12-05T07:12:00+00:00', '2026-12-06T09:00:00+00:00', 'Shipped - Picked Up', 'Nalla Malayalam Kuttivayana Series 1', 'NML105', 'B0FDGJN6RK', 1, '360.0'),
+    L('171-0000002-0000002', '2026-12-04T14:00:20+00:00', '2026-12-08T07:29:45+00:00', 'Shipped - Delivered to Buyer', 'Nalla Malayalam - Part 2', 'NML1003', '8194590973', 2, '520.0'),
+    L('171-0000006-0000006', '2026-12-03T05:00:00+00:00', '2026-12-04T06:00:00+00:00', 'Cancelled', 'Some book', 'NEW-SKU', '8194590973', 0, ''),
+  ].join('\n');
+  const s2 = ok(await M.post('/api/imports/amazon', { filename: 'b.txt', text: file2 }), 200);
+  assert.equal(s2.updated, 3); assert.equal(s2.added, 0);
+  assert.equal((await sale('171-0000001-0000001')).status, 'Dispatched');
+  assert.equal((await sale('171-0000002-0000002')).status, 'Delivered');
+  const c6 = await sale('171-0000006-0000006'); assert.equal(c6.status, 'Cancelled'); assert.equal(c6.cancel_reason, 'Cancelled on Amazon');
+  const m2 = await stock(maam.id), p3 = await stock(p2.id), i2 = await stock(byIsbn.id);
+  assert.equal(m2.on_hand, m0.on_hand - 1); assert.equal(m2.reserved, m0.reserved);
+  assert.equal(p3.on_hand, p0.on_hand - 3); assert.equal(p3.reserved, p0.reserved);
+  assert.equal(i2.reserved, 0); assert.equal(i2.on_hand, 5);
+  // the picked-up day is the day Amazon picked it up
+  assert.equal((await db.get(`SELECT at FROM stock_movements WHERE sale_id = ? AND type = 'Stock dispatched' LIMIT 1`, [o1.id])).at.slice(0, 10), '2026-12-06');
+  // history and the reminder
+  const st = ok(await A.get('/api/imports/amazon'), 200);
+  assert.equal(st.history.length, 3); assert.equal(st.history[0].updated, 3); assert.equal(st.due, false);
+});
