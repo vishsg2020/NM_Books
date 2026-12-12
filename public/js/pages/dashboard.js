@@ -1,5 +1,5 @@
 import { get, esc, html, raw, inr, fmtDate, fmtMonth, pill, state, table, options, parseHash, setQuery, formData, qs, addDays, canEdit, canView } from '../core.js';
-import { columnChart, barList } from '../charts.js';
+import { columnChart, barList, areaChart } from '../charts.js';
 import { raceCard, teamCard, placeAll } from './targets.js';
 
 const metric = (label, value, href, tone = '') =>
@@ -94,6 +94,86 @@ export async function render(page) {
   if (canView('reports')) await renderTrends(page.querySelector('#trends'), d.today);
 }
 
+// ---------- Business KPIs (12 Dec 2026) ----------
+const ICON = {
+  cash: '<path d="M3 7h18v10H3z M7 12h.01 M17 12h.01"/><circle cx="12" cy="12" r="2.5"/>',
+  bag: '<path d="M6 8h12l-1 12H7z M9 8V6a3 3 0 0 1 6 0v2"/>',
+  users: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6 M16 4.5a3 3 0 0 1 0 5.5 M18 14.5c1.8.8 3 2.6 3 4.5"/>',
+  trend: '<path d="M4 18l5-6 4 3 7-8 M14 7h6v6"/>',
+};
+const icon = (k, tone = '') => `<span class="kc-icon ${tone}" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg></span>`;
+const money = v => (v < 0 ? '−' + inr(-v) : inr(v));
+const fmtN = v => Number(v || 0).toLocaleString('en-IN');
+const chg = (v, label = 'vs previous') => (v === null || v === undefined ? `<span class="kc-note">none in the period before</span>`
+  : `<span class="kc-chg ${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '↑' : '↓'} ${Math.abs(v).toLocaleString('en-IN')}% ${label}</span>`);
+const pctTxt = v => (v === null || v === undefined ? '—' : `${v.toLocaleString('en-IN')}%`);
+
+function kpiCards(k) {
+  const g = k.growth; const c = g.change || {};
+  const card = (label, value, ic, tone, ch, note) => `<article class="kc"><div class="kc-top"><span class="kc-label">${esc(label)}</span>${icon(ic, tone)}</div>
+    <div class="kc-val">${esc(value)}</div>${g.change ? chg(ch) : `<span class="kc-note">${esc(note)}</span>`}</article>`;
+  return `<div class="kc-row">
+    ${card('Net revenue', inr(g.net), 'cash', '', c.net, 'after returns')}
+    ${card('Orders', fmtN(g.orders), 'bag', '', c.orders, 'not cancelled')}
+    ${card('New customers', fmtN(g.new_customers), 'users', 'blue', c.new_customers, 'first order in this period')}
+    ${card('Avg. order value', inr(g.aov), 'trend', 'grey', c.aov, 'net revenue per order')}
+  </div>`;
+}
+
+function revenuePanel(k, link) {
+  const MONS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const lab = p => (k.group === 'month' ? { label: MONS[Number(p.slice(5, 7)) - 1], sub: p.slice(2, 4) === k.to.slice(2, 4) && k.from.slice(0, 4) === k.to.slice(0, 4) ? '' : `'${p.slice(2, 4)}` }
+    : { label: `${Number(p.slice(8))} ${MONS[Number(p.slice(5, 7)) - 1]}`, sub: '' });
+  const rows = k.series.map(r => {
+    const a = k.group === 'month' ? `${r.period}-01` : r.period;
+    const b = k.group === 'month' ? addDays(monthStart(a, -1), -1) : k.group === 'week' ? addDays(a, 6) : a;
+    const { label, sub } = lab(r.period);
+    return { label, sub, value: r.net, prev: r.prev, href: link({ date_from: a < k.from ? k.from : a, date_to: b > k.to ? k.to : b }),
+      tip: `${k.group === 'week' ? 'Week of ' : ''}${label}${sub ? ' ' + sub : ''}: ${inr(r.net)} · ${r.orders} order${r.orders === 1 ? '' : 's'}${r.prev !== null ? ` (before: ${inr(r.prev)})` : ''}` };
+  });
+  const f = k.forecast;
+  const fc = f ? `<p class="rev-fc">At this pace, <b>${inr(f.net)}</b> and <b>${fmtN(f.orders)} orders</b> by the end of the month${f.target_orders ? ` · team target ${fmtN(f.target_orders)} orders (on pace for ${fmtN(f.target_forecast)})` : ''}.</p>` : '';
+  return `<section class="panel rev-panel"><div class="rev-head"><h2>Revenue</h2><span class="rev-legend"><span class="lg-now"></span>This period${k.previous ? '<span class="lg-prev"></span>Previous period' : ''}</span></div>
+    <div class="rev-total"><b>${inr(k.growth.net)}</b><span class="muted">across ${fmtN(k.growth.orders)} orders in this period</span></div>${fc}
+    ${areaChart(rows, { title: 'Net revenue by ' + k.group, cls: 'area-wide' })}${areaChart(rows, { title: 'Net revenue by ' + k.group, width: 360, height: 230, cls: 'area-narrow' })}
+    <p class="muted small">Net revenue: order totals less what came back; cancelled orders are left out. Tap a point to see its orders.</p></section>`;
+}
+
+function kpiGroups(k) {
+  const tile = (label, value, note, tip = '', tone = '') => `<div class="mini ${tone}"${tip ? ` title="${esc(tip)}"` : ''}><span class="mini-l">${esc(label)}</span><b>${esc(value)}</b><span class="mini-n">${note}</span></div>`;
+  const p = k.profit, c = k.customers, o = k.operations, t = k.team;
+  const best = p.channels.filter(x => x.contribution_per_order !== null).slice(0, 2).map(x => `${esc(x.name)} ${esc(money(x.contribution_per_order))}`).join(' · ');
+  const mix = p.channels.slice(0, 3).map(x => `${esc(x.name)} ${x.share}%`).join(' · ');
+  const costNote = p.costed_share === null ? 'no sales in this period' : p.costed_share < 100 ? `costs set for ${p.costed_share}% of sales · <a href="#/profit">Profit page</a>` : 'after book, packing, postage, fees';
+  const sect = (title, q, tiles) => `<section class="kgroup"><h2>${esc(title)}</h2><p class="muted small">${esc(q)}</p><div class="mini-grid">${tiles.join('')}</div></section>`;
+  return `<div class="kgroups">
+    ${sect('Profit and cash', 'Are we making money, and is it coming in?', [
+      tile('Gross margin', pctTxt(p.margin), costNote, 'What is left of each rupee of sales after printing, packing, postage, royalty, commission and marketplace fees (the Profit page costs). An estimate.'),
+      tile('Contribution per order', p.contribution_per_order === null ? '—' : money(p.contribution_per_order), best || 'set costs on the Profit page', 'Average order value times gross margin: what one order leaves to pay salaries, rent and profit.'),
+      tile('Collected', pctTxt(p.collected), p.to_collect ? `${esc(inr(p.to_collect))} still to come` : 'all paid', 'Money received (less refunds) against net revenue of the period.'),
+      tile(`COD late (over ${p.cod_days} days)`, fmtN(p.cod_late), p.cod_late ? `${esc(inr(p.cod_late_amount))} waiting · <a href="#/cod">COD to collect</a>` : 'none waiting', 'COD orders sent more than 4 days ago and not yet paid (all dates).', p.cod_late ? 'warn' : ''),
+    ])}
+    ${sect('Customers', 'Are they coming back and buying more?', [
+      tile('Repeat customers', pctTxt(c.repeat_rate), `${fmtN(c.repeat_buyers)} of ${fmtN(c.buyers)} buyers had ordered before`, 'Buyers in this period who had ordered before. Amazon and website buyers without a phone number are not counted.'),
+      tile('Revenue from repeat buyers', pctTxt(c.repeat_revenue_share), c.repeat_revenue_change === null ? 'of revenue from known customers' : `${c.repeat_revenue_change >= 0 ? '↑' : '↓'} ${Math.abs(c.repeat_revenue_change)} pts vs previous`, 'Share of revenue (from customers with a phone number) that came from people who had ordered before.'),
+      tile('Multi-series orders', pctTxt(c.multi_series), 'of orders · 2+ series or 2+ sets', 'Orders with a two- or three-series set, or two or more sets: the upsell rate.'),
+      tile('Value per customer', c.value_per_customer === null ? '—' : inr(c.value_per_customer), 'lifetime, all their orders', 'All net revenue from known customers divided by the number of customers: what a customer is worth over time.'),
+    ])}
+    ${sect('Operations and stock', 'Is the engine keeping up?', [
+      tile('Order to dispatch', o.dispatch_median_days === null ? '—' : `${o.dispatch_median_days.toLocaleString('en-IN')} day${o.dispatch_median_days === 1 ? '' : 's'}`, o.dispatched ? `median · ${o.dispatch_within_2}% within 2 days` : 'no orders sent from the app yet', 'Days from the order to its books leaving the shelf, for orders dispatched in the app.'),
+      tile('Returned (RTO)', pctTxt(o.returned_rate), `${fmtN(o.returned)} order${o.returned === 1 ? '' : 's'} came back`, 'Posted orders where books came back, against posted orders that went out. Each costs postage both ways.', o.returned_rate > 5 ? 'warn' : ''),
+      tile('Cancelled', pctTxt(o.cancelled_rate), `${fmtN(o.cancelled)} order${o.cancelled === 1 ? '' : 's'}`, 'Cancelled orders against all orders placed in the period.'),
+      tile('Stock cover', o.stock_cover_days === null ? '—' : `${fmtN(o.stock_cover_days)} days`, o.lowest ? `lowest: ${esc(o.lowest.name)} ${fmtN(o.lowest.days)} days` : 'no books went out in 30 days', 'Free stock against what went out a day over the last 30 days: how long the shelf lasts at this pace.', o.lowest && o.lowest.days < 15 ? 'warn' : ''),
+    ])}
+    ${sect('Sales team', 'Is the team converting?', [
+      tile('Calls to orders', pctTxt(t.call_conversion), `${fmtN(t.call_sales)} sales from ${fmtN(t.calls)} calls`, 'Calls in the period that ended in a sale.'),
+      tile('Revenue per salesperson', t.per_person === null ? '—' : inr(t.per_person), t.pace ? `${t.pace.on_pace} of ${t.pace.people} on target pace` : `${fmtN(t.people)} tele-sales ${t.people === 1 ? 'person' : 'people'}`, 'Net revenue of tele-sales orders divided by the number of tele-sales people who sold.'),
+      tile('Channel mix', p.channels.length ? `${p.channels[0].share}%` : '—', mix || 'no sales', 'Share of sales by channel, largest first.'),
+      tile('Discount given', pctTxt(t.discount), 'off MRP, on average', 'How far below MRP books and sets sold, on average (offers, coupons and set prices).'),
+    ])}
+  </div>`;
+}
+
 // ---------- Sales trends (charts) ----------
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const RANGES = [['month', 'This month'], ['last_month', 'Last month'], ['3m', 'Last 3 months'], ['12m', 'Last 12 months'], ['all', 'All time'], ['custom', 'Custom dates']];
@@ -127,8 +207,8 @@ async function renderTrends(box, today) {
     // Only while the Dashboard is still the page shown: a slow first load must not wipe the filters of the page opened since.
     if ((parseHash().parts[0] || 'dashboard') === 'dashboard') setQuery({ ...f, range: f.range === '12m' ? '' : f.range, date_from: f.range === 'custom' ? f.date_from : '', date_to: f.range === 'custom' ? f.date_to : '' });
     const common = { channel: f.channel, salesperson: f.salesperson, book_id: f.book_id };
-    let t;
-    try { t = await get('/api/dashboard/trends' + qs({ date_from: from, date_to: to, group: f.group, ...common })); }
+    let t, k;
+    try { [t, k] = await Promise.all([get('/api/dashboard/trends' + qs({ date_from: from, date_to: to, group: f.group, ...common })), get('/api/dashboard/kpis' + qs({ date_from: from, date_to: to, ...common }))]); }
     catch (e) { if (mine === seq) body.innerHTML = `<div class="notice error">${esc(e.message)}</div>`; return; }
     if (mine !== seq) return; // a newer choice was made while this was loading
     const link = extra => '#/sales' + qs({ date_from: from, date_to: to, ...common, ...extra });
@@ -144,15 +224,7 @@ async function renderTrends(box, today) {
     const unit = { day: 'day', week: 'week', month: 'month' }[t.group];
     const kpi = (l, v, s2 = '') => `<div class="kpi"><span class="l">${esc(l)}</span><span class="v">${esc(v)}</span><span class="s">${esc(s2)}</span></div>`;
     const orders = r => `${r.orders} order${r.orders === 1 ? '' : 's'}`;
-    body.innerHTML = `
-      <div class="kpis">
-        ${kpi('Sales', inr(tt.amount), tt.first_date ? `${fmtDate(tt.first_date).slice(4)} to ${fmtDate(tt.last_date).slice(4)}` : '')}
-        ${kpi('Orders', tt.orders.toLocaleString('en-IN'), tt.orders ? `average ${inr(Math.round(tt.amount / tt.orders))}` : '')}
-        ${kpi('Collected', inr(tt.received), tt.outstanding ? `${inr(tt.outstanding)} outstanding` : 'nothing outstanding')}
-        ${kpi('Customers', (tt.new_customers + tt.repeat_customers).toLocaleString('en-IN'), `${tt.new_customers.toLocaleString('en-IN')} new · ${tt.repeat_customers.toLocaleString('en-IN')} returning`)}
-      </div>
-      <section class="panel"><div class="trend-head"><h2>Sales by ${unit}</h2><span class="muted small">Cancelled orders are left out. Click a bar to see its orders.</span></div>
-        <div class="chart-scroll">${columnChart(t.series.map(periodRow), { title: `Sales by ${unit}` })}</div></section>
+    body.innerHTML = `${kpiCards(k)}${revenuePanel(k, link)}${kpiGroups(k)}
       <div class="chart-grid">
         <section class="panel"><h2>Sales by product</h2>${barList(t.byProduct.map(r => ({ label: r.label, value: r.amount, note: `${r.qty} sold`, href: link({ book_id: r.id }) })), { title: 'Sales by product' })}</section>
         <section class="panel"><h2>Sales by person</h2>${barList(t.byPerson.map(r => ({ label: r.label, value: r.amount, note: orders(r), href: link({ salesperson: r.id }) })), { title: 'Sales by person' })}</section>

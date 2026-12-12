@@ -87,3 +87,5 @@ module.exports = (app, { db, perm }) => {
     res.json({ ok: true });
   });
 };
+module.exports.unitCost = unitCost;
+module.exports.modeOf = modeOf;

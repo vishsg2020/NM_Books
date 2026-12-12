@@ -1427,3 +1427,30 @@ test('12 Dec 2026: the daily dispatch report records what came back, and those b
   // only Dispatch, Manager and Admin
   assert.equal((await T.send('PUT', '/api/dispatch-report/day', { date: '2026-11-14', items: [], returned: [{ book_id: one.id, qty: 1 }] })).status, 403);
 });
+
+test('12 Dec 2026: business KPIs on the Dashboard — growth against the period before, repeat buyers, margin, month compare', async () => {
+  const bk = ok(await A.post('/api/books', { sku: 'KPI-1', name: 'KPI book', price: 200, opening_stock: 50 }));
+  ok(await A.send('PUT', `/api/books/${bk.id}/costs`, { printing: 50, packing: 10, postal: 40 }), 200);
+  const who = { address: 'House 3, KPI Road', state: 'Kerala', location: 'Thrissur', pin: '680001' };
+  const a = ok(await T.post('/api/sales', { customer_name: 'KPI One', customer_phone: '9890000001', ...who, items: [{ book_id: bk.id, qty: 1 }] }));
+  await db.run(`UPDATE sales SET sale_date = '2026-11-05' WHERE id = ?`, [a.id]);
+  const b = ok(await T.post('/api/sales', { customer_name: 'KPI One', customer_phone: '9890000001', ...who, items: [{ book_id: bk.id, qty: 1 }] }));
+  const c = ok(await T.post('/api/sales', { customer_name: 'KPI Two', customer_phone: '9890000002', ...who, items: [{ book_id: bk.id, qty: 2 }] }));
+  const tot = async id => Number((await db.get('SELECT total_amount FROM sales WHERE id = ?', [id])).total_amount);
+  const k = ok(await M.get(`/api/dashboard/kpis?date_from=2026-11-10&date_to=2026-11-16&book_id=${bk.id}`), 200);
+  assert.deepEqual(k.previous, { from: '2026-11-03', to: '2026-11-09' });
+  assert.equal(k.group, 'day'); assert.equal(k.series.length, 7);
+  assert.equal(k.growth.orders, 2); assert.equal(k.growth.net, (await tot(b.id)) + (await tot(c.id)));
+  assert.equal(k.growth.new_customers, 1); assert.equal(k.growth.change.orders, 100);
+  assert.equal(k.customers.repeat_buyers, 1); assert.equal(k.customers.repeat_rate, 50);
+  assert.equal(k.profit.costed_share, 100); assert.ok(k.profit.margin > 0 && k.profit.margin < 100, String(k.profit.margin));
+  assert.equal(k.forecast, null); // only for this month, unfiltered
+  // whole months and month-to-date compare with the same days of the month before
+  const m = ok(await M.get('/api/dashboard/kpis?date_from=2026-11-01&date_to=2026-11-16'), 200);
+  assert.deepEqual(m.previous, { from: '2026-10-01', to: '2026-10-16' }); assert.ok(m.forecast && m.forecast.days === 30);
+  const full = ok(await M.get('/api/dashboard/kpis?date_from=2026-10-01&date_to=2026-10-31'), 200);
+  assert.deepEqual(full.previous, { from: '2026-09-01', to: '2026-09-30' });
+  // reports area only
+  assert.equal((await T.get('/api/dashboard/kpis')).status, 403);
+  assert.equal((await M.get('/api/dashboard/kpis?date_from=2026-11-20&date_to=2026-11-01')).status, 400);
+});

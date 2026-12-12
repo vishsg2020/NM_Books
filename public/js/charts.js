@@ -45,3 +45,38 @@ export function barList(rows, { money = true, title = 'Chart' } = {}) {
   }).join('');
   return `<svg class="chart" viewBox="0 0 ${W} ${rows.length * RH + 4}" role="img" aria-label="${esc(title)}">${body}</svg>`;
 }
+
+/**
+ * Area chart (12 Dec 2026): a smooth line with a soft fill for this period, and a dashed line for the period before.
+ * rows: [{ label, sub, value, prev, tip, href }]. `prev` may be null.
+ */
+export function areaChart(rows, { money = true, title = 'Chart', width = 920, height = 280, cls = '' } = {}) {
+  if (!rows.length) return '<div class="state">Nothing to show for this period.</div>';
+  const W = width, H = height, L = 52, R = 26, T = 18, B = 42;
+  const max = niceMax(Math.max(...rows.map(r => Math.max(r.value, r.prev || 0)), 1));
+  const iw = W - L - R, ih = H - T - B; const pre = money ? '₹' : '';
+  const x = i => (rows.length === 1 ? L + iw / 2 : L + (i / (rows.length - 1)) * iw);
+  const y = v => T + ih - (v / max) * ih;
+  // Catmull-Rom through the points, as cubic Béziers (clamped so the curve never dips below zero).
+  const curve = pts => pts.map((p, i) => {
+    if (!i) return `M${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+    const p0 = pts[i - 2] || pts[i - 1], p1 = pts[i - 1], p2 = p, p3 = pts[i + 1] || p;
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, Math.min(p1[1] + (p2[1] - p0[1]) / 6, T + ih)];
+    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, Math.min(p2[1] - (p3[1] - p1[1]) / 6, T + ih)];
+    return `C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  }).join(' ');
+  const pts = rows.map((r, i) => [x(i), y(r.value)]);
+  const line = curve(pts);
+  const area = `${line} L${pts[pts.length - 1][0].toFixed(1)},${T + ih} L${pts[0][0].toFixed(1)},${T + ih} Z`;
+  const prevPts = rows.every(r => r.prev === null || r.prev === undefined) ? null : rows.map((r, i) => [x(i), y(r.prev || 0)]);
+  const every = Math.ceil(rows.length / Math.max(3, Math.floor(iw / 80)));
+  const steps = [4, 5, 3].find(n => Number.isInteger(max / n) && String(max / n).replace(/0+$/, '').length <= 2) || 4;
+  const grid = Array.from({ length: steps + 1 }, (_, i) => i / steps).map(f => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(max * f)}" y2="${y(max * f)}"/><text x="${L - 8}" y="${y(max * f) + 4}" text-anchor="end">${pre}${short(max * f)}</text>`).join('');
+  const labels = rows.map((r, i) => (i % every === 0 || i === rows.length - 1 ? `<text x="${x(i).toFixed(1)}" y="${H - B + 18}" text-anchor="middle">${esc(r.label)}${r.sub ? ' ' + esc(r.sub) : ''}</text>` : '')).join('');
+  const dots = rows.map((r, i) => {
+    const c = `<circle class="area-dot" cx="${x(i).toFixed(1)}" cy="${y(r.value).toFixed(1)}" r="${rows.length > 40 ? 2.5 : 4}"><title>${esc(r.tip || `${r.label}: ${pre}${r.value}`)}</title></circle>`;
+    return r.href ? `<a href="${esc(r.href)}">${c}</a>` : c;
+  }).join('');
+  return `<svg class="chart area-chart ${cls}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">${grid}
+    <path class="area-fill" d="${area}"/>${prevPts ? `<path class="area-prev" d="${curve(prevPts)}"/>` : ''}<path class="area-line" d="${line}"/>${dots}${labels}</svg>`;
+}

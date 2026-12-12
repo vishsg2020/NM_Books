@@ -106,6 +106,7 @@ function createApp(db) {
   require('./routes/stockcount')(app, ctx);
   require('./routes/dashboard')(app, ctx);
   require('./routes/trends')(app, ctx);
+  require('./routes/kpis')(app, ctx);
   require('./routes/calls')(app, ctx);
   require('./routes/profit')(app, ctx);
   require('./routes/settings')(app, ctx);
