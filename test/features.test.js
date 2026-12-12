@@ -1398,3 +1398,32 @@ test('6 Dec 2026: Amazon upload takes several reports at once; old plain "Shippe
   ok(await A.post('/api/imports/amazon', { filename: 'x.txt', text: recent }), 200);
   assert.equal((await get('402-0000004-0000004')).status, 'Dispatched');
 });
+
+test('12 Dec 2026: the daily dispatch report records what came back, and those books go back on stock', async () => {
+  const one = ok(await A.post('/api/books', { sku: 'CB-1', name: 'Came back book', price: 100, opening_stock: 10 }));
+  const two = ok(await A.post('/api/books', { sku: 'CB-2', name: 'Came back book 2', price: 100, opening_stock: 10 }));
+  const set = ok(await A.post('/api/books', { sku: 'CB-SET', name: 'Came back set', kind: 'Pack', price: 180, items: [{ book_id: one.id, qty: 1 }, { book_id: two.id, qty: 1 }] }));
+  const onHand = async id => (await db.get('SELECT on_hand FROM books WHERE id = ?', [id])).on_hand;
+  const put = body => D.send('PUT', '/api/dispatch-report/day', { date: '2026-11-14', ...body });
+  // 5 sent, 2 sets and 1 single came back: books back on stock (a set adds each of its books)
+  const r = ok(await put({ items: [{ book_id: one.id, qty: 5 }], returned: [{ book_id: set.id, qty: 2 }, { book_id: one.id, qty: 1 }] }), 200);
+  assert.equal(r.total, 5); assert.equal(r.returned, 3);
+  assert.equal(await onHand(one.id), 13); assert.equal(await onHand(two.id), 12);
+  const day = ok(await D.get('/api/dispatch-report/day?date=2026-11-14'), 200);
+  assert.deepEqual(day.returned.map(x => [x.book_id, x.qty]).sort(), [[one.id, 1], [set.id, 2]].sort());
+  // saving the same again changes nothing; lowering the set to 1 takes one of each back off
+  ok(await put({ items: [{ book_id: one.id, qty: 5 }], returned: [{ book_id: set.id, qty: 2 }, { book_id: one.id, qty: 1 }] }), 200);
+  assert.equal(await onHand(one.id), 13);
+  ok(await put({ items: [{ book_id: one.id, qty: 5 }], returned: [{ book_id: set.id, qty: 1 }] }), 200);
+  assert.equal(await onHand(one.id), 11); assert.equal(await onHand(two.id), 11);
+  // the report shows it
+  const rep = ok(await D.get('/api/dispatch-report?date_from=2026-11-14&date_to=2026-11-14'), 200);
+  assert.equal(rep.returned, 1); assert.equal(rep.rows[0].back, 1);
+  // a day with only returns is kept; clearing everything removes the returns and their stock
+  ok(await put({ items: [], returned: [{ book_id: two.id, qty: 2 }] }), 200);
+  assert.equal(await onHand(two.id), 12); assert.equal(await onHand(one.id), 10);
+  const cleared = ok(await put({ items: [], returned: [] }), 200);
+  assert.equal(cleared.removed, true); assert.equal(await onHand(two.id), 10);
+  // only Dispatch, Manager and Admin
+  assert.equal((await T.send('PUT', '/api/dispatch-report/day', { date: '2026-11-14', items: [], returned: [{ book_id: one.id, qty: 1 }] })).status, 403);
+});

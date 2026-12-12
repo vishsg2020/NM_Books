@@ -26,7 +26,7 @@ export async function render(page, { query }) {
       <div class="field"><label for="dp-g">Show by</label><select id="dp-g" name="group">${raw(options([['day', 'Day'], ['month', 'Month']], group))}</select></div>
     </form>
     <div class="kpis">
-      ${raw(kpi('Books and sets sent', n(d.total)))}
+      ${raw(kpi('Books and sets sent', n(d.total), d.returned ? `${n(d.returned)} came back` : ''))}
       ${raw(kpi('Days with a dispatch', n(d.days)))}
       ${raw(kpi('Average per dispatch day', d.days ? n(Math.round(d.total / d.days)) : '—'))}
       ${raw(kpi('Busiest day', d.busiest ? n(d.busiest.qty) : '—', d.busiest ? fmtDate(d.busiest.day) : ''))}
@@ -47,6 +47,7 @@ export async function render(page, { query }) {
         return det.length ? `${n(v)}<span class="sub">${esc(det.map(x => `${x.name} ${x.qty}`).join(', '))}</span>` : n(v);
       } })),
       { label: 'Total', cls: 'num', cell: r => `<strong>${n(r.total)}</strong>` },
+      ...(d.returned ? [{ label: 'Came back', cls: 'num', cell: r => (r.back ? `${n(r.back)}<span class="sub">net ${n(r.total - r.back)}</span>` : '<span class="muted">·</span>') }] : []),
       ...(group === 'day' && canEdit('dispatch') ? [{ label: 'Actions', cls: 'cell-actions', cell: r => `<button class="btn small" type="button" data-day="${esc(r.period)}">Edit</button>` }] : []),
     ], d.rows, { empty: 'Nothing was sent out in this period', emptyHint: 'Choose a longer period.' }))}`;
   const form = page.querySelector('#dp-filters');
@@ -89,22 +90,30 @@ function dayForm(date, after) {
       const form = d.querySelector('#day-form'); const body = d.querySelector('#dd-body'); const dateEl = d.querySelector('#dd-date');
       let seq = 0;
       const qty = (name, label, v) => `<div class="field"><label for="dd-${name}">${esc(label)}</label><input id="dd-${name}" name="${name}" type="number" inputmode="numeric" min="0" step="1" value="${v || ''}" placeholder="0"></div>`;
-      const total = () => { let t = 0; for (const el of form.querySelectorAll('input[type=number]')) t += Math.max(0, Math.round(Number(el.value) || 0)); d.querySelector('#dd-total').textContent = t.toLocaleString('en-IN'); };
+      const box = (name, label, v) => `<input id="dd-${name}" name="${name}" type="number" inputmode="numeric" min="0" step="1" value="${v || ''}" placeholder="0" aria-label="${esc(label)}">`;
+      // Sent and Came back side by side, one row per book or set (12 Dec 2026).
+      const rowsOf = (list, have, back) => `<table class="dd-table"><thead><tr><th>Book or set</th><th>Sent</th><th>Came back</th></tr></thead><tbody>${list.map(p =>
+        `<tr><td>${esc(p.name)}</td><td>${box('b' + p.id, `${p.name}: sent`, have[p.id])}</td><td>${box('r' + p.id, `${p.name}: came back`, back[p.id])}</td></tr>`).join('')}</tbody></table>`;
+      const sum = re => { let t = 0; for (const el of form.querySelectorAll('input[type=number]')) if (re.test(el.name)) t += Math.max(0, Math.round(Number(el.value) || 0)); return t; };
+      const total = () => { const sent = sum(/^(b\d+|oq\d+)$/), back = sum(/^r\d+$/); d.querySelector('#dd-total').textContent = sent.toLocaleString('en-IN'); d.querySelector('#dd-back').textContent = back.toLocaleString('en-IN'); d.querySelector('#dd-net').textContent = (sent - back).toLocaleString('en-IN'); };
       const load = async () => {
         const mine = ++seq; if (!dateEl.value) return;
         body.innerHTML = '<p class="muted">Loading…</p>';
         let r; try { r = await get('/api/dispatch-report/day' + qs({ date: dateEl.value })); } catch (err) { if (mine === seq) body.innerHTML = `<div class="notice info">${esc(err.message)}</div>`; return; }
         if (mine !== seq) return;
         const have = Object.fromEntries(r.items.map(i => [i.book_id, i.qty]));
+        const back = Object.fromEntries(r.returned.map(i => [i.book_id, i.qty]));
         const sets = r.products.filter(p => p.kind === 'Pack'), books = r.products.filter(p => p.kind !== 'Pack');
         const other = [...r.other, { label: '', qty: '' }, { label: '', qty: '' }, { label: '', qty: '' }].slice(0, Math.max(3, r.other.length + 1));
         body.innerHTML = `${r.exists ? `<div class="notice info">${esc(fmtDate(r.date))} already has a report${r.source === 'form' ? ' from the old Google Form' : ''}. Saving replaces it; clear every count to remove it.</div>` : ''}
           ${r.from_orders ? `<div class="notice info">${r.from_orders.toLocaleString('en-IN')} books and sets are already counted for this day from orders moved to Dispatched. Add here only what those orders do not cover.</div>` : ''}
-          <fieldset><legend>Sets</legend><div class="grid3">${sets.map(p => qty('b' + p.id, p.name, have[p.id])).join('')}</div></fieldset>
-          <fieldset><legend>Single books</legend><div class="grid3">${books.map(p => qty('b' + p.id, p.name, have[p.id])).join('')}</div></fieldset>
+          ${r.returns_on_orders.length ? `<div class="notice info">Already put back on stock from returns recorded on orders this day: ${esc(r.returns_on_orders.map(o => `${o.sale_no}${o.platform ? ' (' + o.platform + ')' : ''}: ${o.books}`).join('; '))}. Do not count these again under Came back.</div>` : ''}
+          <p class="muted small">Came back: parcels returned to us this day. They go back on stock when you save (a set adds each of its books).</p>
+          <fieldset><legend>Sets</legend>${rowsOf(sets, have, back)}</fieldset>
+          <fieldset><legend>Single books</legend>${rowsOf(books, have, back)}</fieldset>
           <fieldset><legend>Other items</legend><p class="muted small">Anything not in the list above, such as KG Combo, copy books or reading cards.</p>
             ${other.map((o, i) => `<div class="grid2"><div class="field"><label for="dd-ol${i}">Item ${i + 1}</label><input id="dd-ol${i}" name="ol${i}" maxlength="60" value="${esc(o.label)}"></div>${qty('oq' + i, 'How many', o.qty)}</div>`).join('')}</fieldset>
-          <dl class="totals"><dt>Total for the day</dt><dd id="dd-total">0</dd></dl>`;
+          <dl class="totals"><dt>Sent</dt><dd id="dd-total">0</dd><dt>Came back</dt><dd id="dd-back">0</dd><dt>Net sent</dt><dd id="dd-net">0</dd></dl>`;
         total();
       };
       dateEl.addEventListener('change', load); form.addEventListener('input', e => { if (e.target !== dateEl && d.querySelector('#dd-total')) total(); });
@@ -113,8 +122,9 @@ function dayForm(date, after) {
         if (!d.querySelector('#dd-total')) throw new Error('Choose a valid date first');
         const items = Object.keys(v).filter(k => /^b\d+$/.test(k) && Number(v[k]) > 0).map(k => ({ book_id: Number(k.slice(1)), qty: Number(v[k]) }));
         const other = Object.keys(v).filter(k => /^ol\d+$/.test(k)).map(k => ({ label: v[k].trim(), qty: Number(v['oq' + k.slice(2)]) || 0 })).filter(o => o.label || o.qty);
-        const r = await api('PUT', '/api/dispatch-report/day', { date: v.date, items, other });
-        close(); toast(r.removed ? `Report for ${fmtDate(r.date)} removed` : `Report for ${fmtDate(r.date)} saved: ${r.total.toLocaleString('en-IN')} sent`); after();
+        const returned = Object.keys(v).filter(k => /^r\d+$/.test(k) && Number(v[k]) > 0).map(k => ({ book_id: Number(k.slice(1)), qty: Number(v[k]) }));
+        const r = await api('PUT', '/api/dispatch-report/day', { date: v.date, items, other, returned });
+        close(); toast(r.removed ? `Report for ${fmtDate(r.date)} removed` : `Report for ${fmtDate(r.date)} saved: ${r.total.toLocaleString('en-IN')} sent${r.returned ? `, ${r.returned.toLocaleString('en-IN')} came back` : ''}`); after();
       });
     },
   });
