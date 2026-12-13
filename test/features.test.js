@@ -1454,3 +1454,14 @@ test('12 Dec 2026: business KPIs on the Dashboard — growth against the period 
   assert.equal((await T.get('/api/dashboard/kpis')).status, 403);
   assert.equal((await M.get('/api/dashboard/kpis?date_from=2026-11-20&date_to=2026-11-01')).status, 400);
 });
+
+test('13 Dec 2026: the customer search finds a PIN or part of an address', async () => {
+  const bk = ok(await A.post('/api/books', { sku: 'PIN-1', name: 'PIN search book', price: 100, opening_stock: 10 }));
+  ok(await T.post('/api/sales', { customer_name: 'Pin Search', customer_phone: '9890000301', address: 'Thekkumkara House, Guruvayur Road, Kunnamkulam', state: 'Kerala', location: 'Thrissur', pin: '680503', items: [{ book_id: bk.id, qty: 1 }] }));
+  const names = async q => (ok(await M.get('/api/customers?q=' + encodeURIComponent(q)), 200)).rows.map(c => c.name);
+  assert.ok((await names('680503')).includes('Pin Search'));
+  assert.ok((await names('6805')).includes('Pin Search'));
+  assert.ok((await names('kunnamkulam')).includes('Pin Search'));
+  assert.ok((await names('guruvayur road')).includes('Pin Search'));
+  assert.ok(!(await names('Chowannur')).includes('Pin Search'));
+});

@@ -23,6 +23,19 @@ const ORDER_FILTER = [['repeat', 'Repeat customers (2 or more orders)'], ['twice
 const sourceLabel = c => (c.source ? ` · ${esc(c.source)}` : '');
 const reasonPills = c => (c.needs || []).map(r => `<span class="pill amber">${esc(r)}</span>`).join(' ');
 
+// While searching, the address and PIN show under the district, with the words searched for marked (13 Dec 2026).
+function searchAddress(c, q) {
+  if (!c.address && !c.pin) return '';
+  const words = String(q).trim().toLowerCase();
+  const mark = t => {
+    const at = words ? t.toLowerCase().indexOf(words) : -1;
+    return at < 0 ? esc(t) : `${esc(t.slice(0, at))}<mark>${esc(t.slice(at, at + words.length))}</mark>${esc(t.slice(at + words.length))}`;
+  };
+  let addr = c.address || '';
+  if (addr.length > 70) { const at = addr.toLowerCase().indexOf(words); const from = at > 40 ? at - 30 : 0; addr = (from ? '…' : '') + addr.slice(from, from + 70) + (from + 70 < addr.length ? '…' : ''); }
+  return `<span class="sub addr-hit">${addr ? mark(addr) : ''}${c.pin ? `${addr ? ' · ' : ''}PIN ${mark(c.pin)}` : ''}</span>`;
+}
+
 export async function renderList(page, { query }) {
   if (query.view === 'feedback') return renderFeedback(page);
   if (query.view === 'reviews') return renderReviews(page);
@@ -40,7 +53,7 @@ export async function renderList(page, { query }) {
       <a class="chip" href="#dup-sec">Possible duplicates <b id="dup-count">…</b></a><a class="chip" href="#nocust-sec">Sales with no customer <b>${n(sum.sales_without_customer)}</b></a></div>` : '')}
     <form class="filters" id="c-filters">
       ${raw(update ? '<input type="hidden" name="view" value="update">' : '')}${raw(query.ready_for ? `<input type="hidden" name="ready_for" value="${esc(query.ready_for)}">` : '')}
-      <div class="field grow"><label for="cf-q">Search</label><input id="cf-q" name="q" type="search" placeholder="Name, phone or customer ID" value="${query.q}"></div>
+      <div class="field grow"><label for="cf-q">Search</label><input id="cf-q" name="q" type="search" placeholder="Name, phone, customer ID, PIN or address" value="${query.q}"></div>
       ${raw(update ? `<div class="field"><label for="cf-r">Reason</label><select id="cf-r" name="reason">${options(REASONS, query.reason, 'All reasons')}</select></div>` : '')}
       <div class="field"><label for="cf-src">Added from</label><select id="cf-src" name="source">${raw(options(SOURCES, query.source, 'Anywhere'))}</select></div>
       ${raw(update ? '' : `
@@ -98,7 +111,7 @@ export async function renderList(page, { query }) {
       { label: 'Customer', cell: c => `<a href="#/customer/${c.id}">${esc(c.name)}</a>${c.kind === 'Lead' ? ' ' + pill('Lead', 'blue').__raw : ''}${!update && c.needs && c.needs.length ? ' <span class="pill amber">Update needed</span>' : ''}<span class="sub">${esc(c.code)} · ${esc(c.type)}${sourceLabel(c)}</span>` },
       { label: 'Contact number', cell: c => `${esc(c.phone)}${c.phone2 ? `<span class="sub">${esc(c.phone2)}</span>` : ''}` },
       ...(update ? [{ label: 'What is needed', cell: c => reasonPills(c) }, { label: 'Address', cell: c => `${esc((c.address || '—').slice(0, 70))}<span class="sub">${c.pin ? 'PIN ' + esc(c.pin) : ''}</span>` }]
-        : [{ label: 'District', cell: c => `${esc(c.location || '—')}${c.state && c.state !== 'Kerala' ? `<span class="sub">${esc(c.state)}</span>` : ''}` }]),
+        : [{ label: q.q ? 'District and address' : 'District', cell: c => `${esc(c.location || '—')}${c.state && c.state !== 'Kerala' ? `<span class="sub">${esc(c.state)}</span>` : ''}${q.q ? searchAddress(c, q.q) : ''}` }]),
       { label: 'Orders', cls: 'num', cell: c => `${c.total_orders}${c.largest_order ? `<span class="sub">largest ${esc(inr(c.largest_order))}</span>` : ''}` },
       ...(update ? [] : [{ label: 'Total purchases', cls: 'num', cell: c => esc(inr(c.total_purchase_amount)) },
         { label: 'Outstanding', cls: 'num', cell: c => (c.outstanding_amount ? `<span class="sub due">${esc(inr(c.outstanding_amount))}</span>` : '—') },

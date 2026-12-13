@@ -1047,3 +1047,6 @@ table td.col-pills .next-step { margin-top: 6px; }
 .area-chart { width: 100%; height: auto; display: block; }
 .area-narrow { display: none; }
 @media (max-width: 560px) { .area-wide { display: none; } .area-narrow { display: block; } }
+/* Customer search: address and PIN under the district (13 Dec 2026) */
+.addr-hit { max-width: 34ch; white-space: normal; }
+.addr-hit mark { background: #FFF1B8; color: inherit; border-radius: 3px; padding: 0 2px; }

@@ -171,7 +171,7 @@ module.exports = (app, { db, perm, requireAdmin, access }) => {
       const digits = phoneKey(q.q);
       p.q = '%' + String(q.q).replace(/[%_\\]/g, '\\$&') + '%';
       p.digits = digits.length >= 3 ? '%' + digits + '%' : null;
-      where.push('(c.name ILIKE @q OR c.code ILIKE @q OR c.location ILIKE @q OR (@digits::text IS NOT NULL AND (c.phone_norm LIKE @digits OR c.phone2_norm LIKE @digits)))');
+      where.push('(c.name ILIKE @q OR c.code ILIKE @q OR c.location ILIKE @q OR c.pin ILIKE @q OR c.address ILIKE @q OR (@digits::text IS NOT NULL AND (c.phone_norm LIKE @digits OR c.phone2_norm LIKE @digits)))');
     }
     // Customers have bought; leads have only been called. The list shows customers unless asked otherwise.
     if (q.kind === 'Lead') where.push(`c.kind = 'Lead'`); else if (q.kind !== 'all') where.push(`c.kind = 'Customer'`);
