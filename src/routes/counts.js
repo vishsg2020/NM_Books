@@ -19,7 +19,7 @@ module.exports = (app, { db, access }) => {
     // Calls: follow-ups due today or overdue — the person's own; Admin and Manager see everyone's.
     if (can('calls', 'edit')) {
       const own = !isWide(u.role);
-      put('calls', (await db.get(`SELECT COUNT(*) AS n FROM calls WHERE followup_date IS NOT NULL AND followup_done_by IS NULL AND followup_date <= ? ${own ? 'AND salesperson_id = ?' : ''}`,
+      put('calls', (await db.get(`SELECT COUNT(*) AS n FROM calls WHERE followup_date IS NOT NULL AND followup_done_by IS NULL AND followup_done_sale IS NULL AND followup_date <= ? ${own ? 'AND salesperson_id = ?' : ''}`,
         own ? [day, u.id] : [day])).n);
     }
     // Delivery check: orders to call today.

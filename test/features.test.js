@@ -1465,3 +1465,27 @@ test('13 Dec 2026: the customer search finds a PIN or part of an address', async
   assert.ok((await names('guruvayur road')).includes('Pin Search'));
   assert.ok(!(await names('Chowannur')).includes('Pin Search'));
 });
+
+test('18 Dec 2026: an order entered from Sales is linked to the call before it and completes the waiting follow-ups', async () => {
+  const bk = ok(await A.post('/api/books', { sku: 'LINK-1', name: 'Call link book', price: 150, opening_stock: 20 }));
+  const phone = '9890000411';
+  const other = ok(await M.post('/api/calls', { phone, customer_name: 'Link Test', status: 'Not Answered', followup_date: '2026-11-17' })); // another person's call
+  const call = ok(await T.post('/api/calls', { phone, status: 'Answered', outcome: 'Follow-up', followup_date: '2026-11-18' }));
+  const before = ok(await M.get('/api/calls/report?date_from=2026-11-16&date_to=2026-11-16&by=person'), 200);
+  const sale = ok(await T.post('/api/sales', { customer_name: 'Link Test', customer_phone: phone, address: 'House 9, Link Road', state: 'Kerala', location: 'Thrissur', pin: '680001', items: [{ book_id: bk.id, qty: 1 }] }));
+  const c = await db.get('SELECT sale_id, outcome, followup_done_sale FROM calls WHERE id = ?', [call.id]);
+  assert.equal(c.sale_id, sale.id); assert.equal(c.outcome, 'Follow-up'); assert.equal(c.followup_done_sale, sale.id);
+  const o = await db.get('SELECT sale_id, followup_done_by, followup_done_sale FROM calls WHERE id = ?', [other.id]);
+  assert.equal(o.sale_id, null); assert.equal(o.followup_done_by, call.id); assert.equal(o.followup_done_sale, null); // only the seller's call is linked; the call again already completed this one
+  const after = ok(await M.get('/api/calls/report?date_from=2026-11-16&date_to=2026-11-16&by=person'), 200);
+  assert.equal(after.total.converted, before.total.converted + 1);
+  const fu = ok(await T.get('/api/calls/followups'), 200);
+  assert.ok(!fu.rows.some(r => r.id === call.id));
+  const listed = ok(await T.get(`/api/calls?customer_id=${call.customer_id}`), 200).rows.find(r => r.id === call.id);
+  assert.equal(listed.sale_no, sale.sale_no); assert.equal(listed.followup_done_sale_no, sale.sale_no);
+  // Cancelled: the link comes off and the follow-ups wait again.
+  ok(await M.post(`/api/sales/${sale.id}/cancel`, { reason: 'Customer changed their mind' }), 200);
+  const back = await db.get('SELECT sale_id, followup_done_sale FROM calls WHERE id = ?', [call.id]);
+  assert.equal(back.sale_id, null); assert.equal(back.followup_done_sale, null);
+  assert.ok(ok(await T.get('/api/calls/followups'), 200).rows.some(r => r.id === call.id));
+});

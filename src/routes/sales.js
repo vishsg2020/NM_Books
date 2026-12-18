@@ -228,6 +228,7 @@ module.exports = (app, { db, perm, access }) => {
       if (!claimed.rowCount) return;
       const items = await saleStock(t, id);
       for (const it of items) await moveStock(t, { bookId: it.book_id, type: 'Reservation released', qty: it.qty, saleId: id, user: req.user, note: 'Order cancelled' });
+      await require('./calls').unlinkSale(t, id);
       await audit(t, req.user, 'sale', id, 'cancelled', { status: s.status }, { status: 'Cancelled' }, reason);
     });
     res.json(await load(id));

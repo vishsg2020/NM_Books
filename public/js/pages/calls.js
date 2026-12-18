@@ -54,7 +54,7 @@ export function callsTable(rows, { person = true, who = true, empty = 'No calls 
     ...(who ? [{ label: 'Customer', cell: c => `<a href="#/customer/${c.customer_id}">${esc(c.customer_name)}</a>${c.customer_kind === 'Lead' ? ' ' + pill('Lead', 'blue').__raw : ''}<span class="sub">${esc(c.phone)}</span>` }] : []),
     { label: 'Call', cell: c => `${cpill(c.status)} ${cpill(c.outcome)}${hotBadge(c)}${c.sale_no ? `<span class="sub"><a href="#/sales?open=${c.sale_id}">${esc(c.sale_no)}</a> · ${esc(inr(c.sale_amount))}</span>` : ''}` },
     { label: 'Remarks', cell: c => esc(c.remarks || '') },
-    { label: 'Follow-up', cell: c => (c.followup_at ? `${esc(fuText(c))}<span class="sub">${c.followup_done_by ? 'Completed' : 'Pending'}</span>` : '') },
+    { label: 'Follow-up', cell: c => (c.followup_at ? `${esc(fuText(c))}<span class="sub">${c.followup_done_sale ? `Done: ordered <a href="#/sales?open=${c.followup_done_sale}">${esc(c.followup_done_sale_no || '')}</a>` : c.followup_done_by ? 'Completed' : 'Pending'}</span>` : '') },
     ...(person ? [{ label: 'By', cell: c => esc(c.salesperson_name) }] : []),
     // Correct a call: your own on the day it was made; Manager and Admin any time. Only the Admin can remove one.
     { label: 'Actions', cls: 'cell-actions', cell: c => (canEdit('calls') && (manager() || c.salesperson_id === state.me.id && c.call_date === todayLocal()) ? `<button class="btn small" type="button" data-call-edit="${c.id}">Edit</button>` : '') +
@@ -232,8 +232,9 @@ export async function renderReport(page, { query }) {
     if (r.by === 'day') a = b = x.key; else if (r.by === 'week') [a, b] = span(x); else sp = x.key;
     return '#/calls' + qs({ date_from: a, date_to: b, salesperson: manager() ? sp : '' });
   };
-  // Conversion: of the calls that were answered, how many ended in a sale.
-  const pct = x => (x.answered ? Math.round((x.converted / x.answered) * 100) + '%' : '—');
+  // Conversion: of the calls made, how many led to an order (18 Dec 2026). A call is linked to an order saved from it, or
+  // to a tele-sales order entered later for the same customer — even when that call was not answered and they ordered after.
+  const pct = x => (x.calls ? Math.round((x.converted / x.calls) * 100) + '%' : '—');
   const cols = [
     { label: r.by === 'person' ? 'Sales person' : r.by === 'week' ? 'Week' : 'Day', cls: 'nowrap', cell: x => (x.total ? '<strong>Total</strong>' : rowLabel(x)) },
     { label: 'Total calls', cls: 'num', cell: x => (x.total || !x.calls ? String(x.calls) : `<a href="${callsLink(x)}">${x.calls}</a>`) },
@@ -264,7 +265,7 @@ export async function renderReport(page, { query }) {
     <div class="kpis">
       ${raw(kpi('Total calls', t.calls, `${t.answered} answered · ${t.unanswered} not answered`))}
       ${raw(kpi('Interested', t.interested, `follow-ups: ${t.followups_completed} of ${t.followups_required} completed`))}
-      ${raw(kpi('Orders', t.orders, `${t.books} books · conversion ${pct(t)}`))}
+      ${raw(kpi('Orders', t.orders, `${t.books} books · ${t.converted} from calls (${pct(t)} of calls)`))}
       ${raw(kpi('Total sales', inr(t.sales), `${inr(t.collected)} collected · ${inr(t.outstanding)} outstanding`))}
     </div>
     ${raw(rows.length ? table(cols, rows) : '')}`;

@@ -150,7 +150,7 @@ module.exports = (app, { db, perm }) => {
 
     // ── Sales team ──
     const cw = { from, to, sp: fp.sp };
-    const calls = await db.get(`SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE outcome = 'Sale')::int AS sales FROM calls WHERE call_date BETWEEN @from AND @to${fp.sp ? ' AND salesperson_id = @sp' : ''}`, cw);
+    const calls = await db.get(`SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE outcome = 'Sale' OR sale_id IS NOT NULL)::int AS sales FROM calls WHERE call_date BETWEEN @from AND @to${fp.sp ? ' AND salesperson_id = @sp' : ''}`, cw);
     const people = await db.all(`SELECT u.id, u.name, COALESCE(SUM(${NET}),0)::float AS net, COUNT(*)::int AS orders FROM sales s JOIN users u ON u.id = s.salesperson_id
       ${w.sql} AND u.role = 'telesales' GROUP BY u.id, u.name`, w.p);
     let pace = null;

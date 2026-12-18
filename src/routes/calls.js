@@ -26,8 +26,8 @@ const SALE_PERIOD = { day: 's.sale_date', week: `to_char(date_trunc('week', s.sa
 const PAY_PERIOD = { day: 'p.paid_on', week: `to_char(date_trunc('week', p.paid_on::date), 'YYYY-MM-DD')`, month: 'substr(p.paid_on, 1, 7)' };
 
 const LIST = `c.id, c.call_no, c.called_at, c.call_date, c.salesperson_id, u.name AS salesperson_name, c.customer_id, cu.name AS customer_name, cu.phone, cu.kind AS customer_kind,
-  c.status, c.outcome, c.hot_lead, c.remarks, c.followup_at, c.followup_date, c.followup_done_by, c.sale_id, s.sale_no, s.total_amount AS sale_amount`;
-const FROM = `FROM calls c JOIN users u ON u.id = c.salesperson_id JOIN customers cu ON cu.id = c.customer_id LEFT JOIN sales s ON s.id = c.sale_id`;
+  c.status, c.outcome, c.hot_lead, c.remarks, c.followup_at, c.followup_date, c.followup_done_by, c.followup_done_sale, fs.sale_no AS followup_done_sale_no, c.sale_id, s.sale_no, s.total_amount AS sale_amount`;
+const FROM = `FROM calls c JOIN users u ON u.id = c.salesperson_id JOIN customers cu ON cu.id = c.customer_id LEFT JOIN sales s ON s.id = c.sale_id LEFT JOIN sales fs ON fs.id = c.followup_done_sale`;
 
 module.exports = (app, { db, perm }) => {
   const isManager = u => isWide(u.role); // Admin, Manager, Report Viewer: every record
@@ -52,7 +52,7 @@ module.exports = (app, { db, perm }) => {
     if (q.status === 'unanswered') where.push(`c.status <> 'Answered'`);
     else if (q.status) { where.push('c.status = @status'); p.status = String(q.status); }
     if (q.outcome) { where.push('c.outcome = @outcome'); p.outcome = String(q.outcome); }
-    if (q.followup === 'pending') where.push('c.followup_date IS NOT NULL AND c.followup_done_by IS NULL');
+    if (q.followup === 'pending') where.push('c.followup_date IS NOT NULL AND c.followup_done_by IS NULL AND c.followup_done_sale IS NULL');
     if (q.hot === '1') where.push('c.hot_lead = 1');
     if (q.date_from) { if (!isValidDate(q.date_from)) throw bad('From date is not valid'); where.push('c.call_date >= @from'); p.from = q.date_from; }
     if (q.date_to) { if (!isValidDate(q.date_to)) throw bad('To date is not valid'); where.push('c.call_date <= @to'); p.to = q.date_to; }
@@ -72,7 +72,7 @@ module.exports = (app, { db, perm }) => {
     else if (req.query.salesperson) { who = 'AND c.salesperson_id = @sp'; p.sp = idParam(req.query.salesperson); }
     if (req.query.hot === '1') who += ' AND c.hot_lead = 1';
     const rows = await db.all(`SELECT ${LIST}, CASE WHEN c.followup_date < @today THEN 'Overdue' WHEN c.followup_date = @today THEN 'Today' ELSE 'Upcoming' END AS due
-      ${FROM} WHERE c.followup_date IS NOT NULL AND c.followup_done_by IS NULL ${who} ORDER BY c.hot_lead DESC, c.followup_at, c.id LIMIT 300`, p);
+      ${FROM} WHERE c.followup_date IS NOT NULL AND c.followup_done_by IS NULL AND c.followup_done_sale IS NULL ${who} ORDER BY c.hot_lead DESC, c.followup_at, c.id LIMIT 300`, p);
     res.json({ today: p.today, rows });
   });
 
@@ -90,11 +90,11 @@ module.exports = (app, { db, perm }) => {
     const rows = new Map();
     const row = k => { if (!rows.has(k)) rows.set(k, { key: k, calls: 0, answered: 0, unanswered: 0, interested: 0, converted: 0, followups_required: 0, followups_completed: 0, orders: 0, books: 0, sales: 0, collected: 0, outstanding: 0 }); return rows.get(k); };
     for (const r of await db.all(`SELECT ${key} AS k, COUNT(*) AS calls, COUNT(*) FILTER (WHERE status = 'Answered') AS answered,
-        COUNT(*) FILTER (WHERE status <> 'Answered') AS unanswered, COUNT(*) FILTER (WHERE outcome = 'Interested') AS interested, COUNT(*) FILTER (WHERE outcome = 'Sale') AS converted
+        COUNT(*) FILTER (WHERE status <> 'Answered') AS unanswered, COUNT(*) FILTER (WHERE outcome = 'Interested') AS interested, COUNT(*) FILTER (WHERE outcome = 'Sale' OR sale_id IS NOT NULL) AS converted
       FROM calls WHERE call_date BETWEEN @from AND @to ${who} GROUP BY 1`, p)) Object.assign(row(r.k), { calls: r.calls, answered: r.answered, unanswered: r.unanswered, interested: r.interested, converted: r.converted });
     // Follow-ups counted on the day they fall due.
     const fkey = person ? 'salesperson_id' : PERIOD[by].replace(/call_date/g, 'followup_date');
-    for (const r of await db.all(`SELECT ${fkey} AS k, COUNT(*) AS required, COUNT(*) FILTER (WHERE followup_done_by IS NOT NULL) AS completed
+    for (const r of await db.all(`SELECT ${fkey} AS k, COUNT(*) AS required, COUNT(*) FILTER (WHERE followup_done_by IS NOT NULL OR followup_done_sale IS NOT NULL) AS completed
       FROM calls WHERE followup_date BETWEEN @from AND @to ${who} GROUP BY 1`, p)) Object.assign(row(r.k), { followups_required: r.required, followups_completed: r.completed });
     // Tele-sales orders by this person; cancelled orders are left out.
     const skey = person ? 's.salesperson_id' : SALE_PERIOD[by];
@@ -149,7 +149,7 @@ module.exports = (app, { db, perm }) => {
       const c = await t.get(`INSERT INTO calls (call_no, called_at, call_date, salesperson_id, customer_id, status, outcome, hot_lead, remarks, followup_at, followup_date, request_key)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, ['CL-' + String(n).padStart(6, '0'), calledAt, calledAt.slice(0, 10), me.id, cust.id, status, outcome, hot, remarks, fAt, fDate, requestKey]);
       // Calling the person again completes any follow-up that was waiting for them.
-      await t.run('UPDATE calls SET followup_done_by = ?, updated_at = now_iso() WHERE customer_id = ? AND id <> ? AND followup_date IS NOT NULL AND followup_done_by IS NULL', [c.id, cust.id, c.id]);
+      await t.run('UPDATE calls SET followup_done_by = ?, updated_at = now_iso() WHERE customer_id = ? AND id <> ? AND followup_date IS NOT NULL AND followup_done_by IS NULL AND followup_done_sale IS NULL', [c.id, cust.id, c.id]);
       // In the customer's open follow-up lists: an answered call is "Contacted", any other "No answer" (never moving them back).
       await require('./followups').bumpLists(t, cust.id, status === 'Answered' ? 'Contacted' : 'No answer', me.id);
       return c.id;
@@ -159,7 +159,7 @@ module.exports = (app, { db, perm }) => {
 
   // ── Correct a call: your own on the same day; Manager and Admin any time ─
   app.patch('/api/calls/:id', perm('calls'), async (req, res) => {
-    const before = await db.get('SELECT id, salesperson_id, call_date, status, outcome, hot_lead, remarks, followup_at, followup_date, followup_done_by FROM calls WHERE id = ?', [idParam(req.params.id)]);
+    const before = await db.get('SELECT id, salesperson_id, call_date, status, outcome, hot_lead, remarks, followup_at, followup_date, followup_done_by, followup_done_sale FROM calls WHERE id = ?', [idParam(req.params.id)]);
     if (!before) throw notFound('Call');
     if (!isManager(req.user)) {
       if (before.salesperson_id !== req.user.id) throw forbidden();
@@ -175,16 +175,41 @@ module.exports = (app, { db, perm }) => {
     if (b.followup_date !== undefined || changed || nextStep(next.status, next.outcome) === 'none') {
       const src = b.followup_date !== undefined ? b : { followup_date: before.followup_date, followup_time: before.followup_at ? before.followup_at.slice(11) : '' };
       [next.followup_at, next.followup_date] = followup(src, next.status, next.outcome);
-      if (!next.followup_date) next.followup_done_by = null;
+      if (!next.followup_date) { next.followup_done_by = null; next.followup_done_sale = null; }
     }
     if (b.hot_lead !== undefined) next.hot_lead = truthy(b.hot_lead) ? 1 : 0;
     if (!(next.status === 'Answered' && next.outcome === 'Interested')) next.hot_lead = 0;
     await db.tx(async t => {
-      await t.run('UPDATE calls SET status = ?, outcome = ?, hot_lead = ?, remarks = ?, followup_at = ?, followup_date = ?, followup_done_by = ?, updated_at = now_iso() WHERE id = ?',
-        [next.status, next.outcome, next.hot_lead, next.remarks, next.followup_at, next.followup_date, next.followup_done_by, before.id]);
+      await t.run('UPDATE calls SET status = ?, outcome = ?, hot_lead = ?, remarks = ?, followup_at = ?, followup_date = ?, followup_done_by = ?, followup_done_sale = ?, updated_at = now_iso() WHERE id = ?',
+        [next.status, next.outcome, next.hot_lead, next.remarks, next.followup_at, next.followup_date, next.followup_done_by, next.followup_done_sale, before.id]);
       await audit(t, req.user, 'call', before.id, 'updated', before, next);
     });
     res.json({ ...(await db.get(`SELECT ${LIST} ${FROM} WHERE c.id = ?`, [before.id])), history: await history(db, 'call', before.id) });
   });
 };
 module.exports.CALL_LIST = LIST; module.exports.CALL_FROM = FROM; module.exports.nextStep = nextStep;
+
+/**
+ * A tele-sales order and the calls before it (18 Dec 2026). Orders are often entered from Sales rather than from the
+ * call, so when the order is saved: the last call to the customer by the same sales person in the 30 days up to the
+ * order is linked to it (the call's conversion), and the customer's waiting follow-ups are completed by the order.
+ * The call keeps its own status and outcome: what happened on the call is not rewritten.
+ */
+async function linkSale(t, saleId) {
+  const s = await t.get('SELECT id, channel, status, customer_id, salesperson_id, sale_date FROM sales WHERE id = ?', [saleId]);
+  if (!s || s.channel !== 'Tele-sales' || s.status === 'Cancelled' || !s.customer_id) return;
+  if (!(await t.get('SELECT 1 AS x FROM calls WHERE sale_id = ?', [s.id])) && s.salesperson_id) {
+    const from = new Date(Date.parse(s.sale_date + 'T00:00:00Z') - 30 * 864e5).toISOString().slice(0, 10);
+    const c = await t.get(`SELECT id FROM calls WHERE customer_id = ? AND salesperson_id = ? AND sale_id IS NULL AND call_date BETWEEN ? AND ?
+      ORDER BY called_at DESC, id DESC LIMIT 1`, [s.customer_id, s.salesperson_id, from, s.sale_date]);
+    if (c) await t.run('UPDATE calls SET sale_id = ?, updated_at = now_iso() WHERE id = ?', [s.id, c.id]);
+  }
+  await t.run(`UPDATE calls SET followup_done_sale = ?, updated_at = now_iso() WHERE customer_id = ? AND followup_date IS NOT NULL
+    AND followup_done_by IS NULL AND followup_done_sale IS NULL AND call_date <= ?`, [s.id, s.customer_id, s.sale_date]);
+}
+/** A cancelled order: its link to a call is taken off (unless the call itself was saved as a Sale) and its follow-ups wait again. */
+async function unlinkSale(t, saleId) {
+  await t.run(`UPDATE calls SET sale_id = NULL, updated_at = now_iso() WHERE sale_id = ? AND outcome IS DISTINCT FROM 'Sale'`, [saleId]);
+  await t.run('UPDATE calls SET followup_done_sale = NULL, updated_at = now_iso() WHERE followup_done_sale = ?', [saleId]);
+}
+module.exports.linkSale = linkSale; module.exports.unlinkSale = unlinkSale;

@@ -180,6 +180,7 @@ module.exports = (app, { db, load, perm }) => {
         }
         // A sale made on a call is linked to that call (same person, and a call links to one sale only).
         if (b.call_id && cust) await t.run('UPDATE calls SET sale_id = ?, outcome = \'Sale\', updated_at = now_iso() WHERE id = ? AND customer_id = ? AND sale_id IS NULL AND status = \'Answered\'', [s.id, idParam(b.call_id), cust.id]);
+        await require('./calls').linkSale(t, s.id); // or to the last call, and its follow-ups are done (18 Dec 2026)
         if (received > 0) {
           await t.run('INSERT INTO payments (sale_id, amount, method, paid_on, note, user_id) VALUES (?,?,?,?,?,?)',
             [s.id, received, method, saleDate, channel === 'Onsite' ? 'Advance payment' : 'Received with the order', me.id]);

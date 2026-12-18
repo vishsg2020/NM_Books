@@ -52,7 +52,7 @@ module.exports = (app, { db, perm }) => {
 
     // ── When: calls answered by day and time ──────────────────────────────
     const calls = await db.all(`SELECT extract(isodow FROM call_date::date)::int AS dow, substr(called_at, 12, 2)::int AS hr, COUNT(*) AS n,
-        COUNT(*) FILTER (WHERE status = 'Answered') AS answered, COUNT(*) FILTER (WHERE outcome = 'Sale') AS sales
+        COUNT(*) FILTER (WHERE status = 'Answered') AS answered, COUNT(*) FILTER (WHERE outcome = 'Sale' OR sale_id IS NOT NULL) AS sales
       FROM calls WHERE call_date BETWEEN @from AND @to GROUP BY 1, 2`, p);
     const totalCalls = calls.reduce((a, r) => a + r.n, 0); const totalAnswered = calls.reduce((a, r) => a + r.answered, 0);
     const grid = SLOTS.map(([label, a, z]) => ({ slot: label, days: DAYS.map((d, i) => {
@@ -115,7 +115,7 @@ module.exports = (app, { db, perm }) => {
         AND (SELECT COUNT(*) FROM sales s WHERE s.customer_id = f.customer_id AND s.status <> 'Cancelled') >= 2`, { book: firstTop.id })).n : 0;
     const pay = await db.all(`WITH ${B} SELECT COALESCE(payment_method, 'Not recorded') AS method, COUNT(*) AS n FROM b GROUP BY 1 ORDER BY 2 DESC`, p);
     const multi = await db.get(`WITH ${B} SELECT COUNT(*) FILTER (WHERE (SELECT MAX(qty) FROM sale_items i WHERE i.sale_id = b.id) >= 2) AS multi, COUNT(*) AS n FROM b`, p);
-    const sales2 = await db.get(`SELECT COUNT(*) FILTER (WHERE outcome = 'Sale') AS sale, COUNT(*) FILTER (WHERE status = 'Answered') AS answered FROM calls WHERE call_date BETWEEN @from AND @to`, p);
+    const sales2 = await db.get(`SELECT COUNT(*) FILTER (WHERE status = 'Answered' AND (outcome = 'Sale' OR sale_id IS NOT NULL)) AS sale, COUNT(*) FILTER (WHERE status = 'Answered') AS answered FROM calls WHERE call_date BETWEEN @from AND @to`, p);
     const how = [];
     if (firstTop) how.push({ label: `First order includes ${firstTop.name}`, pct: pct(firstTop.n, firsts.length) });
     if (nextTop && cameBack) how.push({ label: `…of those who came back, the second order includes ${nextTop.name}`, pct: pct(nextTop.n, cameBack) });
